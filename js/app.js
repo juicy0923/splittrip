@@ -166,7 +166,9 @@ export class PlannerPage {
       locked: lockedList,
       pageFacts: {
         about:
-          "SplitTrip compares sample transit routes and stays for three built-in group-trip scenarios, splits costs by traveler budget, explains conflicts, and locks a final booking summary after the visitor confirms.",
+          "SplitTrip compares sample transit routes and stays for three built-in group-trip scenarios, splits costs against every traveler's budget, explains conflicts, and locks a session itinerary summary after the visitor confirms.",
+        budgetRule:
+          "Every traveler's personal budget is a hard constraint. website_quote_plan reports overBudget, conflicts and canLock; the top status banner, the lock button and website_finalize_trip all use that same verdict, and a plan with anyone over budget cannot be locked.",
         cannot:
           "SplitTrip is a static demo: it cannot book, pay for, cancel or change real tickets or rooms, does not show live inventory, cannot email or message travelers, and stores nothing on a server. Locks and the page state last only until the page is reloaded.",
         export: "The page exports the current plan as an .ics calendar file and copies a text summary.",
@@ -213,6 +215,7 @@ export class PlannerPage {
       splitStrategyLabel: evaluation.splitStrategyLabel,
       split: evaluation.split.map((row) => ({
         label: row.label,
+        name: row.name,
         budgetLabel: row.budgetLabel,
         transitLabel: row.transitLabel,
         stayShareLabel: row.stayShareLabel,
@@ -220,11 +223,60 @@ export class PlannerPage {
         remainingLabel: row.remainingLabel,
         overBudget: row.overBudget,
         overBy: row.overBy,
+        overByLabel: row.overByLabel,
       })),
-      issues: evaluation.issues.map((issue) => ({ severity: issue.severity, message: issue.message })),
+      issues: evaluation.issues.map((issue) => ({ severity: issue.severity, code: issue.code, message: issue.message })),
+      overBudget: evaluation.overBudget,
+      overBudgetRows: evaluation.overBudgetRows,
       conflictCount: evaluation.conflicts.length,
       warningCount: evaluation.warnings.length,
       canLock: evaluation.canLock,
+    };
+  }
+
+  /**
+   * The one status verdict that the banner, the lock button and finalize_trip share.
+   * A personal-budget overage is always a blocker (hard constraint), never "Ready to lock".
+   *
+   * @param {Object} evaluation result of Planner.evaluatePlan
+   * @return {Object} {state, headline, detail, canLock}
+   */
+  static verdict(evaluation) {
+    if (!evaluation || !evaluation.ok) {
+      return {
+        state: "error",
+        headline: "No plan to check",
+        detail: evaluation && evaluation.reason ? ` · ${evaluation.reason}` : "",
+        canLock: false,
+      };
+    }
+    const deadlineText = evaluation.deadline.text;
+    const totalText = `Total ${evaluation.costs.grandTotalLabel}`;
+    const overRows = evaluation.overBudgetRows || [];
+    if (overRows.length > 0) {
+      const others = evaluation.conflicts.filter((issue) => issue.code !== "over_budget");
+      const extra = others.length ? ` · Also ${others.length} other conflict${others.length > 1 ? "s" : ""}` : "";
+      return {
+        state: "over_budget",
+        headline: overRows.map((row) => row.text).join(" · "),
+        detail: ` · Personal budget is a hard limit${extra} · ${deadlineText} · ${totalText}`,
+        canLock: false,
+      };
+    }
+    if (evaluation.conflicts.length > 0) {
+      const count = evaluation.conflicts.length;
+      return {
+        state: "conflict",
+        headline: `Not ready: ${count} conflict${count > 1 ? "s" : ""}`,
+        detail: ` · ${deadlineText} · ${totalText}`,
+        canLock: false,
+      };
+    }
+    return {
+      state: "ready",
+      headline: "Ready to lock: no conflicts",
+      detail: ` · ${deadlineText} · ${totalText}`,
+      canLock: true,
     };
   }
 
@@ -272,16 +324,24 @@ export class PlannerPage {
       return evaluation;
     }
     const suggestions = Planner.suggestPlans(scenarioId, evaluation, 3);
+    const lockedHere = Boolean(this.locked[scenarioId]);
+    const alternatives = evaluation.overBudget && !lockedHere ? Planner.buildAlternatives(scenarioId, evaluation) : [];
     return {
       ok: true,
       version: this.version,
-      locked: Boolean(this.locked[scenarioId]),
+      locked: lockedHere,
       scenarioId,
       quote: PlannerPage.compactQuote(evaluation),
       issues: evaluation.issues,
       conflicts: evaluation.conflicts,
       warnings: evaluation.warnings,
-      canLock: evaluation.canLock && !this.locked[scenarioId],
+      conflictCount: evaluation.conflicts.length,
+      warningCount: evaluation.warnings.length,
+      overBudget: evaluation.overBudget,
+      overBudgetTravelers: evaluation.overBudgetRows,
+      canLock: evaluation.canLock && !lockedHere,
+      verdict: PlannerPage.verdict(evaluation),
+      alternatives,
       suggestions,
       dataNote: SplitTripData.DATA_NOTE,
     };
@@ -372,7 +432,13 @@ export class PlannerPage {
       quote: PlannerPage.compactQuote(evaluation),
       conflicts: evaluation.conflicts,
       warnings: evaluation.warnings,
+      conflictCount: evaluation.conflicts.length,
+      warningCount: evaluation.warnings.length,
+      overBudget: evaluation.overBudget,
+      overBudgetTravelers: evaluation.overBudgetRows,
       canLock: evaluation.canLock,
+      verdict: PlannerPage.verdict(evaluation),
+      alternatives: evaluation.overBudget ? Planner.buildAlternatives(scenarioId, evaluation) : [],
     };
   }
 
@@ -402,6 +468,21 @@ export class PlannerPage {
       return { ok: false, reason: evaluation.reason };
     }
     if (evaluation.conflicts.length > 0) {
+      if (evaluation.overBudget) {
+        // Personal budget is a hard constraint: refuse and name the exact overage and the two fixes.
+        const verdict = PlannerPage.verdict(evaluation);
+        const alternatives = Planner.buildAlternatives(scenarioId, evaluation);
+        const altText = alternatives.length
+          ? ` Fix it first with one of these: ${alternatives.map((alt) => `${alt.label} (${alt.detail})`).join(" OR ")}.`
+          : " Fix it first with a plan that keeps every traveler within budget.";
+        return {
+          ok: false,
+          overBudget: true,
+          reason: `Cannot lock: ${verdict.headline}. Every traveler's personal budget is a hard limit.${altText}`,
+          overBudgetTravelers: evaluation.overBudgetRows,
+          alternatives,
+        };
+      }
       return {
         ok: false,
         reason: `Resolve these conflicts first: ${evaluation.conflicts.map((issue) => issue.message).join(" ")}`,
@@ -414,8 +495,9 @@ export class PlannerPage {
       "Stay": `${evaluation.stay.name} · ${evaluation.stay.nights} night(s) × ${evaluation.stay.roomsNeeded} room(s) · ${evaluation.stay.totalLabel}`,
       "Split": evaluation.splitStrategyLabel,
       "Per person": evaluation.split.map((row) => `${row.label} ${row.totalLabel} (${row.remainingLabel})`).join(" · "),
+      "Budget check": "Passed — every traveler is within their personal budget.",
       "Total": evaluation.costs.grandTotalLabel,
-      "What locking does": "Locks this booking summary on the page for this visit. It does not book or pay for anything.",
+      "What locking does": "Locks this session itinerary summary on the page for this visit only. It does not book or pay for anything.",
     };
     return { ok: true, details, evaluation };
   }
@@ -430,7 +512,13 @@ export class PlannerPage {
     const expectedVersion = args && Number.isInteger(args.expectedVersion) ? args.expectedVersion : null;
     const check = this.checkFinalize(expectedVersion);
     if (!check.ok) {
-      return { ok: false, reason: check.reason };
+      const refused = { ok: false, reason: check.reason };
+      if (check.overBudget) {
+        refused.overBudget = true;
+        refused.overBudgetTravelers = check.overBudgetTravelers;
+        refused.alternatives = check.alternatives;
+      }
+      return refused;
     }
     const scenarioId = this.activeScenarioId;
     const scenario = this.activeScenario();
@@ -459,7 +547,7 @@ export class PlannerPage {
       summary: summaryText,
       totalLabel: evaluation.costs.grandTotalLabel,
       perPersonLabels: evaluation.split.map((row) => `${row.label} ${row.totalLabel}`),
-      nextStep: "A locked summary cannot be changed on the page. Export it as an .ics file or copy the summary. Nothing was booked or paid for.",
+      nextStep: "This session itinerary summary cannot be changed on the page. Export it as an .ics file or copy the summary. Nothing was booked or paid for.",
     };
   }
 
@@ -549,7 +637,7 @@ export class PlannerPage {
     }
     const item = {
       action: "finalize_trip",
-      description: "Lock this trip booking summary",
+      description: "Lock this session itinerary summary",
       origin: typeof location !== "undefined" ? location.origin : "",
       effect: "irreversible",
       arguments: { expectedVersion: this.version },
@@ -564,7 +652,7 @@ export class PlannerPage {
       }
     } else {
       confirmed = typeof this.doc.defaultView?.confirm === "function"
-        ? this.doc.defaultView.confirm("Lock this trip booking summary on the page? Nothing is booked or paid for.")
+        ? this.doc.defaultView.confirm("Lock this session itinerary summary on the page? Nothing is booked or paid for.")
         : false;
     }
     if (!confirmed) {
@@ -669,7 +757,7 @@ export class PlannerPage {
         setStep("4 · Split the cost fairly", `Total ${evaluation.costs.grandTotalLabel}: transit ${evaluation.costs.transitPerPersonLabel} each + stay ${evaluation.stay.totalLabel} shared. Per person: ${evaluation.split.map((row) => `${row.label} ${row.totalLabel}`).join(", ")}.`);
         await wait(2800);
       }
-      setStep("5 · Human in the loop", "Press “Finalize & Lock Trip Booking Summary”. The page opens a confirmation dialog with the routes, stay, split and total. Nothing locks unless you click “Lock this summary”. Then export it as .ics.");
+      setStep("5 · Human in the loop", "Press “Lock itinerary for this session”. The page opens a confirmation dialog with the routes, stay, split and total. Nothing locks unless you click “Lock this summary”. Then export it as .ics.");
       if (this.demoRunButton) this.demoRunButton.disabled = false;
       if (this.demoStopButton) this.demoStopButton.disabled = true;
       this.demoRun = null;
@@ -759,6 +847,15 @@ export class PlannerPage {
     const scenario = this.activeScenario();
     const locked = this.locked[scenario.id];
     const evaluation = this.evaluationFor(scenario.id);
+    const draft = this.draftFor(scenario.id);
+    const routeText = scenario.legs.map((leg, index) => {
+      let toCity = leg.toCity;
+      if (!toCity) {
+        const option = scenario.transitOptions.find((item) => item.id === draft.transitOptionIds[index]);
+        toCity = (option && (option.toCity || option.to)) || "destination";
+      }
+      return `${leg.fromCity} → ${toCity}`;
+    }).join(" then ");
     const titleRow = el(this.doc, "div", { className: "summary-head" }, [
       el(this.doc, "div", {}, [
         el(this.doc, "p", { className: "eyebrow", text: `${scenario.kind} · Sample dataset` }),
@@ -769,7 +866,7 @@ export class PlannerPage {
         : el(this.doc, "span", { className: "chip chip-open", text: "Open plan" }),
     ]);
     const facts = el(this.doc, "dl", { className: "summary-facts" }, [
-      el(this.doc, "div", {}, [el(this.doc, "dt", { text: "Route" }), el(this.doc, "dd", { text: scenario.legs.map((leg) => `${leg.fromCity} → ${leg.toCity}`).join(" then ") })]),
+      el(this.doc, "div", {}, [el(this.doc, "dt", { text: "Route" }), el(this.doc, "dd", { text: routeText })]),
       el(this.doc, "div", {}, [el(this.doc, "dt", { text: "Depart after" }), el(this.doc, "dd", { text: Planner.dateTimeLabel(scenario.departAfter) })]),
       el(this.doc, "div", {}, [el(this.doc, "dt", { text: "Hard deadline" }), el(this.doc, "dd", { text: Planner.dateTimeLabel(scenario.deadline) })]),
       el(this.doc, "div", {}, [el(this.doc, "dt", { text: "Stay" }), el(this.doc, "dd", { text: scenario.stayNightLabel })]),
@@ -782,14 +879,55 @@ export class PlannerPage {
     ));
     host.append(titleRow, facts, budgetRow);
     if (evaluation.ok) {
+      const verdict = PlannerPage.verdict(evaluation);
+      const stateClass = locked
+        ? "verdict-ok"
+        : verdict.state === "over_budget" ? "verdict-over" : verdict.state === "ready" ? "verdict-ok" : "verdict-conflict";
+      const headline = locked ? `Locked for this session · ${locked.ref}` : verdict.headline;
+      const detail = locked
+        ? ` · ${evaluation.deadline.text} · Total ${evaluation.costs.grandTotalLabel}`
+        : verdict.detail;
       const banner = el(this.doc, "div", {
-        className: `verdict ${evaluation.conflicts.length ? "verdict-conflict" : "verdict-ok"}`,
-        attrs: { role: "status" },
+        className: `verdict ${stateClass}`,
+        attrs: { role: "status", "data-verdict": locked ? "locked" : verdict.state },
       }, [
-        el(this.doc, "strong", { text: evaluation.conflicts.length ? `Not ready: ${evaluation.conflicts.length} conflict${evaluation.conflicts.length > 1 ? "s" : ""}` : "Ready to lock: no conflicts" }),
-        el(this.doc, "span", { text: ` · ${evaluation.deadline.text} · Total ${evaluation.costs.grandTotalLabel}` }),
+        el(this.doc, "strong", { text: headline }),
+        el(this.doc, "span", { text: detail }),
       ]);
       host.append(banner);
+      if (!locked && evaluation.overBudget) {
+        const alternatives = Planner.buildAlternatives(scenario.id, evaluation);
+        if (alternatives.length) {
+          const cards = el(this.doc, "div", {
+            className: "alternatives",
+            attrs: { role: "group", "aria-label": "Two ways to fix the budget overage" },
+          });
+          for (const alt of alternatives) {
+            const button = el(this.doc, "button", {
+              className: "alt-card",
+              attrs: { type: "button", "data-alternative": alt.id },
+            }, [
+              el(this.doc, "strong", { className: "alt-title", text: alt.label }),
+              el(this.doc, "span", { className: "alt-detail", text: alt.detail }),
+            ]);
+            button.addEventListener("click", () => {
+              const result = this.selectPlan({
+                scenarioId: scenario.id,
+                transitOptionIds: alt.args.transitOptionIds,
+                stayId: alt.args.stayId,
+                splitStrategy: alt.args.splitStrategy,
+              });
+              if (!result.ok) {
+                this.showToast(result.reason);
+              } else {
+                this.showToast(`Applied: ${alt.label}`);
+              }
+            });
+            cards.append(button);
+          }
+          host.append(cards);
+        }
+      }
     }
   }
 
@@ -968,14 +1106,22 @@ export class PlannerPage {
 
     const issueList = el(this.doc, "ul", { className: "issue-list" }, evaluation.issues.map((issue) =>
       el(this.doc, "li", { className: `issue issue-${issue.severity}` }, [
-        el(this.doc, "span", { className: "issue-tag", text: issue.severity === "conflict" ? "Conflict" : issue.severity === "warning" ? "Budget" : "OK" }),
+        el(this.doc, "span", {
+          className: "issue-tag",
+          text: issue.code === "over_budget" ? "Budget" : issue.severity === "conflict" ? "Conflict" : issue.severity === "warning" ? "Budget" : "OK",
+        }),
         el(this.doc, "span", { text: issue.message }),
       ]),
     ));
 
     const suggestions = el(this.doc, "div", { className: "suggestions" });
     if (evaluation.conflicts.length || evaluation.warnings.length) {
-      const list = Planner.suggestPlans(scenario.id, evaluation, 3);
+      // The two headline budget alternatives are already shown in the banner; do not repeat them here.
+      const alternatives = evaluation.overBudget ? Planner.buildAlternatives(scenario.id, evaluation) : [];
+      const altKeys = new Set(alternatives.map((alt) => `${alt.args.transitOptionIds.join("+")}|${alt.args.stayId}|${alt.args.splitStrategy}`));
+      const list = Planner.suggestPlans(scenario.id, evaluation, 5)
+        .filter((suggestion) => !altKeys.has(`${suggestion.transitOptionIds.join("+")}|${suggestion.stayId}|${suggestion.splitStrategy}`))
+        .slice(0, 3);
       if (list.length) {
         suggestions.append(el(this.doc, "h4", { text: "Consensus agent · suggested fixes" }));
         for (const suggestion of list) {
@@ -1025,7 +1171,10 @@ export class PlannerPage {
     const locked = this.locked[scenario.id];
     if (this.lockButton) {
       this.lockButton.disabled = Boolean(locked) || !evaluation || !evaluation.canLock;
-      this.lockButton.textContent = locked ? "Trip summary locked" : "Finalize & Lock Trip Booking Summary";
+      this.lockButton.textContent = locked ? "Itinerary locked for this session" : "Lock itinerary for this session";
+      if (!locked && evaluation && evaluation.ok && evaluation.conflicts.length) {
+        this.lockButton.setAttribute("aria-describedby", "lock-status");
+      }
     }
     if (this.exportButton) {
       this.exportButton.disabled = !evaluation;
@@ -1035,11 +1184,14 @@ export class PlannerPage {
     }
     if (status) {
       if (locked) {
-        status.textContent = `Locked on ${new Date(locked.lockedAt).toLocaleString()} · summary ${locked.ref}. This lock cannot be undone on the page; it does not book or pay for anything.`;
+        status.textContent = `Locked for this session on ${new Date(locked.lockedAt).toLocaleString()} · summary ${locked.ref}. This session itinerary summary cannot be undone on the page; it does not book or pay for anything.`;
+      } else if (evaluation && evaluation.overBudget) {
+        const verdict = PlannerPage.verdict(evaluation);
+        status.textContent = `Locking is blocked: ${verdict.headline}. Every traveler's personal budget is a hard limit — choose one of the two alternatives at the top of the planner first. Nothing has been locked.`;
       } else if (evaluation && evaluation.conflicts.length) {
         status.textContent = "Locking waits until the conflicts above are resolved. Nothing has been locked.";
       } else {
-        status.textContent = "Nothing is locked yet. Locking stores this summary on the page only (until you reload) and cannot be undone on the page. It never books or pays for a ticket or room.";
+        status.textContent = "Nothing is locked yet. Locking stores this session itinerary summary on the page only (until you reload) and cannot be undone on the page. It never books or pays for a ticket or room.";
       }
     }
     if (lockedHost) {

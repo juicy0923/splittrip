@@ -310,6 +310,35 @@ main { max-width: 1280px; margin: 0 auto; padding: 0 24px 72px; }
 .verdict strong { font-weight: 700; }
 .verdict-conflict { background: rgba(255, 122, 110, .16); border-color: rgba(255, 160, 150, .42); }
 .verdict-ok { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .18); }
+/* Over-budget state: a muted red tone on the navy summary, never "Ready to lock". */
+.verdict-over { background: rgba(255, 118, 106, .2); border-color: rgba(255, 152, 140, .52); }
+.verdict-over strong { color: #FFD2CC; }
+.verdict-over span { color: rgba(255, 255, 255, .82); }
+.alternatives {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.alt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  text-align: left;
+  font: inherit;
+  color: #fff;
+  background: rgba(255, 255, 255, .1);
+  border: 1px solid rgba(255, 255, 255, .3);
+  border-radius: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.alt-card:hover { background: rgba(255, 255, 255, .18); border-color: #fff; }
+.alt-card:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.alt-title { font-size: .875rem; font-weight: 700; line-height: 1.35; }
+.alt-detail { font-size: .75rem; line-height: 1.45; color: rgba(255, 255, 255, .82); }
 
 /* ---------------------------------------------------------- option lists */
 .option-group { border: 0; padding: 0; margin: 0 0 16px; }
@@ -508,7 +537,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 0 24px 72px; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-#planner-toast { font-size: .8125rem; }
+#planner-toast { font-size: .8125rem; color: var(--ink-soft); margin-top: 10px; line-height: 1.5; }
+#planner-toast:empty { display: none; }
 
 /* ------------------------------------------------------------------ demo */
 .demo { background: var(--bg); }
@@ -741,6 +771,7 @@ body > dialog button { margin-right: 8px; }
   .cost-cards { grid-template-columns: 1fr; }
   .panel { padding: 18px; border-radius: 18px; }
   .summary { padding: 20px; border-radius: 18px; }
+  .alternatives { grid-template-columns: 1fr; }
   .option-price { white-space: normal; }
   .option-top { gap: 4px 12px; }
   .lock-panel { padding: 16px; border-radius: 16px; }

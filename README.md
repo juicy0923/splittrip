@@ -6,8 +6,10 @@
 
 SplitTrip is a static, dependency-free website for planning group trips. It compares routes and stays for
 three built-in trip scenarios, splits shared costs against every traveler's own budget, explains time
-and money conflicts, suggests conflict-free alternatives, and **locks a final booking summary only after
-the visitor explicitly confirms**.
+and money conflicts, suggests conflict-free alternatives, and **locks a session itinerary summary only after
+the visitor explicitly confirms**. Each traveler's personal budget is a **hard constraint**: if anyone is
+over budget, the top status banner names the overage, the lock button is disabled and
+`website_finalize_trip` refuses to lock.
 
 What makes it *agentic*: the site publishes an agent network (`agent-manifest.json` →
 `splittrip.network.json`) and runs it entirely in the visitor's browser with the open Agentic Web
@@ -36,11 +38,17 @@ Open https://juicy0923.github.io/splittrip/ in a modern browser (or serve it loc
    time (15 min transfer, +20 min for a station change), deadline margin, stay city and check-in hours.
 3. **Split costs & reach consensus** — choose *equal* or *proportional to each traveler's budget*
    (`budget_weighted`) splitting for the shared stay; the table shows each traveler's transit, stay share,
-   total, budget and what is left or over. A conflict-free alternative is suggested whenever a conflict or
-   overspend exists.
-4. **Finalize & Lock Trip Booking Summary** — opens a confirmation dialog with the routes, stay, split,
-   per-person totals and total. Nothing locks unless you press **Lock this summary**. A locked summary
-   cannot be changed on that page. **Export .ics** downloads a calendar file; **Copy summary** copies text.
+   total, budget and what is left or over. If any traveler is over their personal budget, the top banner
+   shows the exact overage (for example `A is ¥1,237 over budget`) — never “Ready to lock” — the lock
+   button is disabled, and two computed alternatives appear right under the banner:
+   **`Switch stays · Save ¥14,400`** (keep the equal split, move to a cheaper stay) and
+   **`Keep the hotel · Change the split`** (keep the stay, split in proportion to budgets; shows each
+   traveler's new amount and change, e.g. `A pays ¥25,889 (−¥3,348) · C pays ¥33,003 (+¥3,767)`).
+   Clicking either applies it and clears the conflict.
+4. **Lock itinerary for this session** — opens a confirmation dialog with the routes, stay, split,
+   per-person totals and total. Nothing locks unless you press **Lock this summary**. The page re-checks
+   the version and every budget first. A locked **session itinerary summary** cannot be changed on that
+   page and lasts only until reload. **Export .ics** downloads a calendar file; **Copy summary** copies text.
 5. **Interactive Offline Demo** (right rail) — a clearly separated, scripted walkthrough that needs **no
    key, no model and no network**. It uses the same page functions the assistant calls as tools.
 6. **Ask SplitTrip** (right rail) — the real agent network. Expand **⚙ AI model settings**, paste your own
@@ -49,7 +57,8 @@ Open https://juicy0923.github.io/splittrip/ in a modern browser (or serve it loc
    HTTPS endpoint and model. Try:
    - “For the Seoul to Gangneung weekend, which train or bus leaves after 17:00 and still beats the Saturday 09:30 deadline?”
    - “For the Tokyo vs Osaka trip, which stay fits three travelers on mixed budgets?”
-   - “Apply the conflict-free plan for the Gwangju commute and lock its booking summary.”
+   - “On the Tokyo vs Osaka trip with Nozomi 205 and Namba River Hotel on the equal split, who is over budget, and what are the two alternatives?”
+   - “Apply the conflict-free plan for the Gwangju commute and lock its session itinerary summary.”
 
 Your key stays in this browser and is sent **only** to the model provider you choose. On `localhost`,
 `127.0.0.1` and `[::1]` the runtime also keeps a copy in a cookie that other local sites can read, so use
@@ -86,6 +95,23 @@ Every model call carries only the calling agent's instructions; the runtime enfo
 `website_*` tool lists (toolbox agents are in `splittrip.network.json`). No private context (`sly_data`)
 is passed between agents: deny by default.
 
+### Budget as a hard constraint
+
+`js/planner.js` treats each traveler's personal budget as a hard constraint: anyone over budget gets an
+`over_budget` issue with severity `conflict` (not a soft warning), so `evaluation.conflicts` includes it and
+`canLock` is false. `js/app.js` derives one verdict (`PlannerPage.verdict`) from that evaluation and uses it
+for the top status banner, the lock button and the `finalize_trip` check; `website_quote_plan` returns the same
+`overBudget`, `overBudgetTravelers`, `conflicts` and `canLock` values. When over budget,
+`Planner.buildAlternatives` computes up to two fixes:
+
+- `switch_stay` — same routes and split strategy, cheapest stay that clears every budget (label shows the
+  computed saving, e.g. `Switch stays · Save ¥14,400`);
+- `change_split` — same routes and stay, the other split strategy when it clears every budget (detail shows
+  each traveler's new total and change, e.g. `A pays ¥25,889 (−¥3,348) · C pays ¥33,003 (+¥3,767)`).
+
+`website_finalize_trip` also re-checks `expectedVersion` and the budget, and refuses with the reason and the
+alternatives if the plan is stale, conflicted or over budget.
+
 ### Site actions (`site-actions.js` → `js/app.js`)
 
 | Action | Effect | What it does |
@@ -93,9 +119,9 @@ is passed between agents: deny by default.
 | `get_trip_state` | `read` | Fresh copy of page state: scenarios, budgets, version, active draft with compact quote, locked summaries, what the site cannot do. |
 | `get_transit_options` | `read` | Per leg: every option with times, fare per person, notes and departure-window / deadline flags. |
 | `get_stay_options` | `read` | Every stay with nights, rooms needed, total, per-person cost, check-in hours, self check-in, distance and perks. |
-| `quote_plan` | `read` | Full plan evaluation: connections, deadline, stay city/check-in fit, cost split vs. budgets, conflicts, warnings, up to 3 conflict-free suggestions, page version. |
-| `select_plan` | `write` | Applies a plan to the page draft (same as clicking the radios), increments the version, returns the new quote. Undoable on the page; refuses a locked scenario. |
-| `finalize_trip` | `irreversible` | Locks the active scenario's booking summary with a reference (`ST-XXXXXX`). Requires `expectedVersion` to match the page version and a conflict-free plan. The browser shows a confirmation dialog first; declining changes nothing. |
+| `quote_plan` | `read` | Full plan evaluation: connections, deadline, stay city/check-in fit, cost split vs. budgets, conflicts (an over-budget traveler is a conflict), `overBudget`, `canLock`, the two concrete budget alternatives (`switch_stay`, `change_split`), up to 3 other conflict-free suggestions, page version. |
+| `select_plan` | `write` | Applies a plan to the page draft (same as clicking the radios), increments the version, returns the new quote with `overBudget`, `canLock` and `alternatives`. Undoable on the page; refuses a locked scenario. |
+| `finalize_trip` | `irreversible` | Locks the active scenario's session itinerary summary with a reference (`ST-XXXXXX`). Requires `expectedVersion` to match the page version and a conflict-free plan with every traveler within budget; it re-checks both before locking. The browser shows a confirmation dialog first; declining changes nothing. |
 
 The rules live in one place — `js/planner.js` — and both the page's own controls and the
 `website_*` tools call the same `App.page` methods.

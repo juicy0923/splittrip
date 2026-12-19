@@ -15,15 +15,15 @@ export class AssistantMount {
   /** The first chat message once the visitor has a key: what the assistant can do here. */
   static GREETING =
     "I can compare routes and stays for the three sample trips, split costs against each traveler's budget, " +
-    "flag time conflicts, and lock a trip booking summary — but only after you confirm.";
+    "flag time and budget conflicts, and lock a session itinerary summary — but only after you confirm.";
 
   /** The confirmation dialog's words for each irreversible action. */
   static DIALOGS = {
     finalize_trip: {
-      title: "Lock this trip booking summary?",
+      title: "Lock this session itinerary summary?",
       sentence:
-        "We will lock the routes, stay and cost split below as the final summary for this trip. " +
-        "A locked summary cannot be changed on this page. Nothing is booked or paid for.",
+        "We will lock the routes, stay and cost split below as this session's itinerary summary. " +
+        "It is stored only on this page until you reload and cannot be changed once locked. Nothing is booked or paid for.",
       confirm: "Lock this summary",
       decline: "Don't lock it",
     },

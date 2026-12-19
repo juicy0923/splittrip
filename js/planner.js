@@ -117,6 +117,12 @@ export class Planner {
     return `${sign}${symbol}${digits}`;
   }
 
+  /** "Traveler A" -> "A", for compact verdicts such as "A is ¥1,237 over budget". */
+  static shortLabel(label) {
+    const text = String(label === undefined || label === null ? "" : label).replace(/^Traveler\s+/i, "").trim();
+    return text || String(label);
+  }
+
   /** "118 min" or "1 h 58 min". */
   static durationLabel(minutes) {
     const total = Math.max(0, Math.round(minutes));
@@ -539,6 +545,7 @@ export class Planner {
       return {
         travelerId: traveler.id,
         label: traveler.label,
+        name: Planner.shortLabel(traveler.label),
         budgetPerPerson: traveler.budgetPerPerson,
         budgetLabel: Planner.money(traveler.budgetPerPerson, scenario),
         transit: transitPerPerson,
@@ -551,17 +558,21 @@ export class Planner {
         remainingLabel: remaining >= 0 ? `${Planner.money(remaining, scenario)} left` : `${Planner.money(-remaining, scenario)} over budget`,
         overBudget: remaining < 0,
         overBy: remaining < 0 ? -remaining : 0,
+        overByLabel: remaining < 0 ? Planner.money(-remaining, scenario) : "",
       };
     });
-    const overBudget = split.filter((row) => row.overBudget);
-    for (const row of overBudget) {
+    // Each traveler's personal budget is a HARD constraint: anyone over budget is a conflict
+    // (not a soft warning), so it blocks the lock in the banner, the lock button and finalize_trip.
+    const overBudgetRows = split.filter((row) => row.overBudget);
+    for (const row of overBudgetRows) {
       issues.push({
         code: "over_budget",
-        severity: "warning",
-        message: `${row.label} is ${Planner.money(row.overBy, scenario)} over the ${row.budgetLabel} budget (total ${row.totalLabel}).`,
+        kind: "budget",
+        severity: "conflict",
+        message: `${row.label} is ${row.overByLabel} over the ${row.budgetLabel} budget (total ${row.totalLabel}).`,
       });
     }
-    if (overBudget.length === 0) {
+    if (overBudgetRows.length === 0) {
       issues.push({
         code: "budget_ok",
         severity: "info",
@@ -609,8 +620,122 @@ export class Planner {
       issues,
       conflicts,
       warnings,
+      budgetHardLimit: true,
+      overBudget: overBudgetRows.length > 0,
+      overBudgetRows: overBudgetRows.map((row) => ({
+        travelerId: row.travelerId,
+        label: row.label,
+        name: row.name,
+        budgetLabel: row.budgetLabel,
+        totalLabel: row.totalLabel,
+        overBy: row.overBy,
+        overByLabel: row.overByLabel,
+        text: `${row.name} is ${row.overByLabel} over budget`,
+      })),
       canLock: conflicts.length === 0,
     };
+  }
+
+  /**
+   * Two concrete fixes when a plan breaks the hard personal-budget rule:
+   *  1. switch_stay — keep routes and the split strategy, move to a cheaper stay that clears every budget;
+   *  2. change_split — keep routes and stay, change how the shared stay cost is split.
+   * Returns [] when the plan is not over budget or neither fix clears all conflicts.
+   *
+   * @param {string} scenarioId the scenario
+   * @param {Object} evaluation the result of evaluatePlan for the current draft
+   * @return {Array} alternatives with their computed amounts and the args to select_plan
+   */
+  static buildAlternatives(scenarioId, evaluation) {
+    const scenario = Planner.scenario(scenarioId);
+    if (!scenario || !evaluation || !evaluation.ok || !evaluation.overBudget) {
+      return [];
+    }
+    const alternatives = [];
+    const currentIds = evaluation.legs.map((leg) => leg.id);
+    const currentTotals = {};
+    for (const row of evaluation.split) {
+      currentTotals[row.travelerId] = row.total;
+    }
+
+    // 1) Switch stays: same routes, same split strategy, cheapest conflict-free stay.
+    let bestStay = null;
+    for (const stay of scenario.stays) {
+      if (stay.id === evaluation.stay.id) {
+        continue;
+      }
+      const candidate = Planner.evaluatePlan(scenarioId, currentIds, stay.id, evaluation.splitStrategy);
+      if (!candidate.ok || candidate.conflicts.length > 0) {
+        continue;
+      }
+      if (candidate.costs.grandTotal >= evaluation.costs.grandTotal) {
+        continue;
+      }
+      if (!bestStay || candidate.costs.grandTotal < bestStay.costs.grandTotal) {
+        bestStay = candidate;
+      }
+    }
+    if (bestStay) {
+      const save = evaluation.costs.grandTotal - bestStay.costs.grandTotal;
+      const saveLabel = Planner.money(save, scenario);
+      const perPerson = bestStay.split.map((row) => `${row.name} ${row.totalLabel}`).join(" · ");
+      alternatives.push({
+        id: "switch_stay",
+        label: `Switch stays · Save ${saveLabel}`,
+        detail: `${bestStay.stay.name} instead of ${evaluation.stay.name} · stay ${evaluation.stay.totalLabel} → ${bestStay.stay.totalLabel} · ${perPerson} · split unchanged`,
+        save,
+        saveLabel,
+        stayId: bestStay.stay.id,
+        stayName: bestStay.stay.name,
+        grandTotalLabel: bestStay.costs.grandTotalLabel,
+        perPerson: bestStay.split.map((row) => ({ name: row.name, total: row.total, totalLabel: row.totalLabel })),
+        args: {
+          transitOptionIds: currentIds.slice(),
+          stayId: bestStay.stay.id,
+          splitStrategy: evaluation.splitStrategy,
+        },
+      });
+    }
+
+    // 2) Change the split: same routes, same stay, the other split strategy when it clears every budget.
+    for (const strategy of SplitTripData.SPLIT_STRATEGIES) {
+      if (strategy === evaluation.splitStrategy) {
+        continue;
+      }
+      const candidate = Planner.evaluatePlan(scenarioId, currentIds, evaluation.stay.id, strategy);
+      if (!candidate.ok || candidate.conflicts.length > 0) {
+        continue;
+      }
+      const detail = candidate.split
+        .map((row) => {
+          const delta = row.total - (currentTotals[row.travelerId] || 0);
+          if (delta > 0) {
+            return `${row.name} pays ${row.totalLabel} (+${Planner.money(delta, scenario)})`;
+          }
+          if (delta < 0) {
+            return `${row.name} pays ${row.totalLabel} (−${Planner.money(-delta, scenario)})`;
+          }
+          return `${row.name} pays ${row.totalLabel}`;
+        })
+        .join(" · ");
+      alternatives.push({
+        id: "change_split",
+        label: "Keep the hotel · Change the split",
+        detail: `${detail} · ${candidate.splitStrategyLabel}`,
+        save: 0,
+        saveLabel: "",
+        stayId: evaluation.stay.id,
+        stayName: evaluation.stay.name,
+        grandTotalLabel: candidate.costs.grandTotalLabel,
+        perPerson: candidate.split.map((row) => ({ name: row.name, total: row.total, totalLabel: row.totalLabel })),
+        args: {
+          transitOptionIds: currentIds.slice(),
+          stayId: evaluation.stay.id,
+          splitStrategy: strategy,
+        },
+      });
+    }
+    return alternatives;
   }
 
   /**
@@ -845,6 +970,9 @@ export class Planner {
     for (const row of evaluation.split) {
       lines.push(`${row.label}: ${row.totalLabel} (budget ${row.budgetLabel}, ${row.remainingLabel})`);
     }
+    lines.push(evaluation.overBudget
+      ? "Budget check: FAILED — every traveler must stay within their personal budget, so this plan cannot be locked."
+      : "Budget check: passed — every traveler is within their personal budget.");
     lines.push(`Deadline: ${evaluation.deadline.text}`);
     lines.push(SplitTripData.DATA_NOTE);
     return lines.join("\n");

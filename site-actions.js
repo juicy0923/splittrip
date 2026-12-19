@@ -113,7 +113,7 @@ class SiteActions {
     return {
       name: "quote_plan",
       description:
-        "Evaluate a complete plan without changing the page: connection times, the deadline check, stay city and check-in fit, total cost, the per-traveler cost split against each budget, every conflict and budget warning, and up to three conflict-free alternative plans. Omitted fields use the page's current draft for that scenario. It returns the page version to pass as expectedVersion to website_finalize_trip. Call it to compare or explain plans, and in the same turn before website_finalize_trip.",
+        "Evaluate a complete plan without changing the page: connection times, the deadline check, stay city and check-in fit, total cost, the per-traveler cost split against each budget, every conflict, canLock, the page version and concrete fixes. Each traveler's personal budget is a HARD constraint: any over-budget traveler is reported as an over_budget conflict, sets overBudget true and makes canLock false. When over budget, alternatives returns up to two fixes with computed amounts: switch_stay (same routes and split strategy with a cheaper stay, with the saving) and change_split (same routes and stay with another split strategy, with each traveler's new total and change). suggestions lists up to three other conflict-free plans. Omitted fields use the page's current draft for that scenario. The top status banner, the lock button and website_finalize_trip use this same verdict (overBudget, conflicts, canLock). Pass version as expectedVersion to website_finalize_trip. Call it to compare or explain plans, and in the same turn before website_finalize_trip.",
       effect: "read",
       inputSchema: {
         type: "object",
@@ -157,7 +157,7 @@ class SiteActions {
     return {
       name: "select_plan",
       description:
-        "Apply a plan to the page so the visitor sees it in the planner: switches to that scenario and sets the routes, stay and split strategy given. Only the fields you pass change. It changes the page draft only (the visitor can change it back on the page), increments the page version, and returns the updated quote with its conflicts. It does not lock or book anything. Refuses when that scenario is already locked.",
+        "Apply a plan to the page so the visitor sees it in the planner: switches to that scenario and sets the routes, stay and split strategy given. Only the fields you pass change. It changes the page draft only (the visitor can change it back on the page), increments the page version, and returns the updated quote with its conflicts, overBudget, canLock and alternatives. An over-budget plan can be drafted but not locked. It does not lock or book anything. Refuses when that scenario is already locked.",
       effect: "write",
       inputSchema: {
         type: "object",
@@ -196,12 +196,12 @@ class SiteActions {
     return App.page.selectPlan(args);
   }
 
-  /** Describe the irreversible action: lock the trip booking summary. */
+  /** Describe the irreversible action: lock the session itinerary summary. */
   static finalizeTripAction() {
     return {
       name: "finalize_trip",
       description:
-        "Lock the active scenario's trip booking summary on the page: routes, stay, split strategy, per-person totals and a summary reference. This is irreversible on the page: a locked summary cannot be changed again. The browser asks the visitor to confirm and shows the details first. In the turn you call it, first call website_select_plan (if the visitor chose a new plan) and website_quote_plan and wait for their results: this needs the current page version and a plan with no conflicts. The site refuses a stale expectedVersion, a plan with conflicts, or an already locked scenario. It books and pays for nothing.",
+        "Lock the active scenario's session itinerary summary on the page: routes, stay, split strategy, per-person totals and a summary reference. This is irreversible on the page: a locked summary cannot be changed again. The browser asks the visitor to confirm and shows the details first. In the turn you call it, first call website_select_plan (if the visitor chose a new plan) and website_quote_plan and wait for their results: this needs the current page version and a plan with canLock true. Before locking, the site re-checks expectedVersion and every rule, including that every traveler is within their personal budget. It refuses a stale expectedVersion, any conflict (including an over-budget traveler, with the reason and the two alternatives), or an already locked scenario. It books and pays for nothing.",
       effect: "irreversible",
       inputSchema: {
         type: "object",

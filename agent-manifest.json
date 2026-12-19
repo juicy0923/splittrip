@@ -5,7 +5,7 @@
       "name": "splittrip",
       "front_man": "trip_coordinator",
       "hocon": "./splittrip.network.json",
-      "description": "Ask SplitTrip's agent network to compare routes and stays, split costs against every traveler's budget, explain conflicts and lock a booking summary after you confirm.",
+      "description": "Ask SplitTrip's agent network to compare routes and stays, split costs against every traveler's budget (a hard limit), explain conflicts and the two budget alternatives, and lock a session itinerary summary after you confirm.",
       "tags": [
         "agentified-website",
         "open-agentic-web"
@@ -14,8 +14,9 @@
         "Which trip scenarios are built in, and what does the current plan cost per person?",
         "For the Seoul to Gangneung weekend, which train or bus leaves after 17:00 and still beats the Saturday 09:30 deadline?",
         "For the Tokyo vs Osaka trip, which stay fits three travelers on mixed budgets?",
+        "On the Tokyo vs Osaka trip with Nozomi 205 and Namba River Hotel on the equal split, who is over budget, and what are the two alternatives?",
         "On the Gwangju to Seoul to Wonju commute, which route arrives before 09:50, and what does the pre-trip night add?",
-        "Apply the conflict-free plan for the Gwangju commute and lock its booking summary.",
+        "Apply the conflict-free plan for the Gwangju commute and lock its session itinerary summary.",
         "Can you book the train tickets and pay for the hotel for us?"
       ]
     }

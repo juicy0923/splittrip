@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>SplitTrip — Open Agentic Group Trip Planner</title>
-    <meta name="description" content="SplitTrip compares routes and stays for group trips, splits costs against every traveler's budget, flags time conflicts, and locks a final booking summary only after you confirm. An Open Agentic Web MVP (Profile 0.2/0.3) site.">
+    <meta name="description" content="SplitTrip compares routes and stays for group trips, treats every traveler's personal budget as a hard limit, flags time and budget conflicts with two concrete fixes, and locks a session itinerary summary only after you confirm. An Open Agentic Web MVP (Profile 0.2/0.3) site.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
     <meta name="theme-color" content="#132B4F">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -89,15 +89,16 @@
               <div id="split-content"></div>
               <div id="lock-panel" class="lock-panel">
                 <div class="lock-copy">
-                  <h3>Finalize &amp; lock the booking summary</h3>
+                  <h3>Lock the session itinerary summary</h3>
                   <p id="lock-status" role="status"></p>
                 </div>
                 <div class="lock-actions">
-                  <button id="lock-button" class="button button-primary" type="button">Finalize &amp; Lock Trip Booking Summary</button>
+                  <button id="lock-button" class="button button-primary" type="button" aria-describedby="lock-status">Lock itinerary for this session</button>
                   <button id="export-ics" class="button button-ghost" type="button">Export .ics</button>
                   <button id="copy-summary" class="button button-ghost" type="button">Copy summary</button>
                 </div>
                 <div id="lock-receipt"></div>
+                <p id="planner-toast" role="status" aria-live="polite"></p>
               </div>
             </section>
           </div>
@@ -137,7 +138,7 @@
                 <button id="demo-stop" class="button button-ghost" type="button" disabled>Stop</button>
               </div>
               <div id="demo-caption" class="demo-caption" aria-live="polite"></div>
-              <p class="demo-note">Prefer the real thing? Add an API key in <strong>⚙ AI model settings</strong> above and ask, for example: “Compare a Seoul to Gangneung weekend for two travelers on a tight budget.”</p>
+              <p class="demo-note">Prefer the real thing? Add an API key in <strong>⚙ AI model settings</strong> above and ask, for example: “On the Tokyo vs Osaka trip with Nozomi 205 and Namba River Hotel on the equal split, who is over budget, and what are the two alternatives?”</p>
             </section>
 
             <section id="how" class="panel how" aria-labelledby="how-heading">
@@ -146,8 +147,9 @@
               <ul class="how-list">
                 <li><strong>Published network &amp; runtime.</strong> <code>agent-manifest.json</code> points to the network JSON; the browser runtime runs its four agents in JavaScript.</li>
                 <li><strong>Grounded tools.</strong> <code>website_get_transit_options</code>, <code>website_get_stay_options</code> and <code>website_quote_plan</code> read the site's real dataset — no invented prices or times.</li>
+                <li><strong>Personal budget is a hard constraint.</strong> <code>website_quote_plan</code> reports <code>overBudget</code>, <code>conflicts</code> and <code>canLock</code>; the top status banner, the lock button and <code>website_finalize_trip</code> all use that same verdict. If anyone is over budget, the lock is blocked and the banner offers two computed fixes: <em>Switch stays · Save …</em> or <em>Keep the hotel · Change the split</em>.</li>
                 <li><strong>Reversible write.</strong> <code>website_select_plan</code> fills the planner draft on the page; you can change it back.</li>
-                <li><strong>Irreversible action asks first.</strong> <code>website_finalize_trip</code> is marked <em>irreversible</em>: the page shows the routes, stay, split and total in a confirmation dialog, and nothing locks if you say no.</li>
+                <li><strong>Irreversible action asks first.</strong> <code>website_finalize_trip</code> is marked <em>irreversible</em>: the page shows the routes, stay, split and total in a confirmation dialog, re-checks the page version and every budget, and nothing locks if you say no. The lock lasts only for this browser session and is not a booking.</li>
                 <li><strong>Bring your own key.</strong> Your API key stays in this browser and is sent only to the model provider you choose. No key is ever put in a URL, prompt, tool argument or site file.</li>
                 <li><strong>Strict page policy.</strong> A Content-Security-Policy allows scripts only from this site, blocks frames and objects, and limits network calls to HTTPS model providers.</li>
               </ul>
