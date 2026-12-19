@@ -630,17 +630,23 @@ export class PlannerPage {
       this.showToast(`${scenario.title} is already locked with summary ${this.locked[scenarioId].ref}.`);
       return;
     }
-    const check = this.checkFinalize(this.version);
+    // Snapshot what the visitor is about to confirm before the dialog opens: the page
+    // version and the total shown for it. The dialog can stay open while the draft
+    // changes (for example, the assistant applies another plan), so confirming may
+    // lock only the snapshot that was displayed.
+    const expectedVersion = this.version;
+    const check = this.checkFinalize(expectedVersion);
     if (!check.ok) {
       this.showToast(check.reason);
       return;
     }
+    const shownTotal = check.evaluation.costs.grandTotalLabel;
     const item = {
       action: "finalize_trip",
-      description: "Lock this session itinerary summary",
+      description: `Lock this session itinerary summary (total ${shownTotal})`,
       origin: typeof location !== "undefined" ? location.origin : "",
       effect: "irreversible",
-      arguments: { expectedVersion: this.version },
+      arguments: { expectedVersion },
     };
     let confirmed = false;
     if (this.doc.defaultView && this.doc.defaultView.__splitTripMount) {
@@ -659,9 +665,16 @@ export class PlannerPage {
       this.showToast("Lock cancelled. Nothing changed.");
       return;
     }
-    const receipt = this.finalizeTrip({ expectedVersion: this.version });
+    // Pass the captured expectedVersion (never re-read this.version): finalizeTrip
+    // refuses if the draft changed while the confirmation was open.
+    const receipt = this.finalizeTrip({ expectedVersion });
     if (!receipt.ok) {
-      this.showToast(receipt.reason);
+      const currentTotal = this.evaluationFor(this.activeScenarioId).costs.grandTotalLabel;
+      if (expectedVersion !== this.version || currentTotal !== shownTotal) {
+        this.showToast("Draft changed while confirmation was open — review the updated total and lock again.");
+      } else {
+        this.showToast(receipt.reason);
+      }
     }
   }
 
