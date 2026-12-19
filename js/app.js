@@ -811,6 +811,9 @@ export class PlannerPage {
       ]);
       for (const option of options) {
         const described = Planner.describeTransitOption(scenario, option);
+        // Spare time against the deadline and the departure window, as Planner.transitOptions reports them.
+        described.minutesBeforeDeadline = Math.round((Planner.parseDateTime(scenario.deadline) - Planner.parseDateTime(option.arrives)) / 60000);
+        described.minutesAfterDepartWindow = Math.round((Planner.parseDateTime(option.departs) - Planner.parseDateTime(scenario.departAfter)) / 60000);
         const connection = evaluation.ok ? evaluation.connections.find((item) => item.before === described.label) : null;
         const isLast = leg.id === scenario.legs[scenario.legs.length - 1].id;
         const input = el(this.doc, "input", {
