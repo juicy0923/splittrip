@@ -1,0 +1,10 @@
+{
+  "networks": [
+    {
+      "name": "splittrip"
+    }
+  ],
+  "actions": {
+    "version": 1
+  }
+}

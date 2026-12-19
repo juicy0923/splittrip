@@ -1,0 +1,18 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "splittrip",
+      "front_man": "trip_coordinator",
+      "aliases": [
+        "splittrip",
+        "trip_coordinator"
+      ],
+      "url": "splittrip"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

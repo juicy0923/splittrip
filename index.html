@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SplitTrip — Open Agentic Group Trip Planner</title>
+    <meta name="description" content="SplitTrip compares routes and stays for group trips, splits costs against every traveler's budget, flags time conflicts, and locks a final booking summary only after you confirm. An Open Agentic Web MVP (Profile 0.2/0.3) site.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta name="theme-color" content="#0e7c7b">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="js/app.js"></script>
+    <script type="module" src="site.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="#top" aria-label="SplitTrip home">
+        <svg class="brand-mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+          <rect x="1" y="1" width="30" height="30" rx="9" fill="#0e7c7b"></rect>
+          <path d="M8 21c3-6 6-6 8-2s5 4 8-2" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"></path>
+          <circle cx="11" cy="11" r="2.4" fill="#f6c453"></circle>
+          <circle cx="21" cy="11" r="2.4" fill="#ffffff"></circle>
+        </svg>
+        <span class="brand-name">SplitTrip</span>
+      </a>
+      <nav class="site-nav" aria-label="Page sections">
+        <a href="#planner">Planner</a>
+        <a href="#assistant">Assistant</a>
+        <a href="#demo">Offline demo</a>
+        <a href="#how">How it works</a>
+      </nav>
+      <span class="spec-pill">Open Agentic Web · MVP 0.2/0.3</span>
+    </header>
+
+    <main id="top">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow">Open Agentic Group Trip Planner</p>
+          <h1 id="hero-title">Group trips, split without the group-chat drama.</h1>
+          <p class="hero-lead">
+            Compare routes and stays, see who goes over budget and why, and lock one plan the whole group can live with.
+            SplitTrip is a static site whose <strong>browser-run agent network</strong> calls the site's own grounded tools —
+            and asks you before anything is locked.
+          </p>
+          <ul class="chip-row" aria-label="Highlights">
+            <li class="chip chip-ok">Grounded site tools</li>
+            <li class="chip chip-ok">Human-in-the-loop lock</li>
+            <li class="chip">Bring your own LLM key</li>
+            <li class="chip">.ics export</li>
+            <li class="chip chip-warn">Sample dataset</li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="planner" class="workspace" aria-label="Trip planner">
+        <div class="planner-grid">
+          <div class="planner-main">
+            <section class="panel scenario-panel" aria-labelledby="scenario-heading">
+              <div class="panel-head">
+                <h2 id="scenario-heading"><span class="step">1</span> Pick a trip scenario</h2>
+                <p class="panel-hint">One click loads travelers, budgets, route, deadline and stays. Data is a built-in sample set.</p>
+              </div>
+              <div id="scenario-cards" class="scenario-cards"></div>
+            </section>
+
+            <div id="scenario-summary" class="summary" aria-live="polite"></div>
+
+            <section class="panel" aria-labelledby="transit-heading">
+              <div class="panel-head">
+                <h2 id="transit-heading"><span class="step">2</span> Compare routes</h2>
+                <p class="panel-hint">The route agent's grounded tool <code>website_get_transit_options</code> returns exactly these options.</p>
+              </div>
+              <div id="transit-options"></div>
+            </section>
+
+            <section class="panel" aria-labelledby="stay-heading">
+              <div class="panel-head">
+                <h2 id="stay-heading"><span class="step">3</span> Choose a stay</h2>
+                <p class="panel-hint">The stay agent's grounded tool <code>website_get_stay_options</code> prices rooms for the travel party.</p>
+              </div>
+              <div id="stay-options"></div>
+            </section>
+
+            <section class="panel" aria-labelledby="split-heading">
+              <div class="panel-head">
+                <h2 id="split-heading"><span class="step">4</span> Split costs &amp; reach consensus</h2>
+                <p class="panel-hint">The consensus agent's <code>website_quote_plan</code> checks connections, deadline, stay fit and every budget.</p>
+              </div>
+              <div id="split-content"></div>
+              <div id="lock-panel" class="lock-panel">
+                <div class="lock-copy">
+                  <h3>Finalize &amp; lock the booking summary</h3>
+                  <p id="lock-status" role="status"></p>
+                </div>
+                <div class="lock-actions">
+                  <button id="lock-button" class="button button-primary" type="button">Finalize &amp; Lock Trip Booking Summary</button>
+                  <button id="export-ics" class="button button-ghost" type="button">Export .ics</button>
+                  <button id="copy-summary" class="button button-ghost" type="button">Copy summary</button>
+                </div>
+                <div id="lock-receipt"></div>
+              </div>
+            </section>
+          </div>
+
+          <aside class="planner-rail" aria-label="Assistant and demo">
+            <section id="assistant" class="assistant panel" aria-labelledby="assistant-heading">
+              <p class="eyebrow">Agent network · runs in your browser</p>
+              <h2 id="assistant-heading">Ask SplitTrip</h2>
+              <p class="assistant-intro">
+                Four agents — coordinator, route, stay and consensus — answer from this page's data and call its own
+                <code>website_*</code> tools. Add your own LLM provider key below.
+              </p>
+              <p class="assistant-note">Your messages and this page's data go to the LLM provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
+              <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the planner directly.</p>
+              <div id="agent-app">
+                <div data-ns-slot="header"></div>
+                <div class="assistant-tools">
+                  <div data-ns-slot="agents"></div>
+                  <details class="assistant-settings">
+                    <summary>⚙ AI model settings</summary>
+                    <div data-ns-slot="settings"></div>
+                  </details>
+                </div>
+                <div data-ns-slot="chat"></div>
+              </div>
+            </section>
+
+            <section id="demo" class="panel demo" aria-labelledby="demo-heading">
+              <p class="eyebrow">No key · no model · no network</p>
+              <h2 id="demo-heading">Interactive Offline Demo</h2>
+              <p class="demo-intro">
+                A scripted, local walkthrough of Scenario 1 using the same page functions the assistant calls as tools.
+                It is a demo only — it does not use AI or send anything.
+              </p>
+              <div class="demo-actions">
+                <button id="demo-run" class="button button-primary" type="button">▶ Run guided demo</button>
+                <button id="demo-stop" class="button button-ghost" type="button" disabled>Stop</button>
+              </div>
+              <div id="demo-caption" class="demo-caption" aria-live="polite"></div>
+              <p class="demo-note">Prefer the real thing? Add an API key in <strong>⚙ AI model settings</strong> above and ask, for example: “Compare a Seoul to Gangneung weekend for two travelers on a tight budget.”</p>
+            </section>
+
+            <section id="how" class="panel how" aria-labelledby="how-heading">
+              <p class="eyebrow">Open Agentic Web · Profile 0.2/0.3</p>
+              <h2 id="how-heading">How this site is agentic</h2>
+              <ul class="how-list">
+                <li><strong>Published network &amp; runtime.</strong> <code>agent-manifest.json</code> points to the network JSON; the browser runtime runs its four agents in JavaScript.</li>
+                <li><strong>Grounded tools.</strong> <code>website_get_transit_options</code>, <code>website_get_stay_options</code> and <code>website_quote_plan</code> read the site's real dataset — no invented prices or times.</li>
+                <li><strong>Reversible write.</strong> <code>website_select_plan</code> fills the planner draft on the page; you can change it back.</li>
+                <li><strong>Irreversible action asks first.</strong> <code>website_finalize_trip</code> is marked <em>irreversible</em>: the page shows the routes, stay, split and total in a confirmation dialog, and nothing locks if you say no.</li>
+                <li><strong>Bring your own key.</strong> Your API key stays in this browser and is sent only to the model provider you choose. No key is ever put in a URL, prompt, tool argument or site file.</li>
+                <li><strong>Strict page policy.</strong> A Content-Security-Policy allows scripts only from this site, blocks frames and objects, and limits network calls to HTTPS model providers.</li>
+              </ul>
+            </section>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <p><strong>SplitTrip</strong> — an Open Agentic Web MVP submission. Sample dataset only: timetables, fares and room rates are illustrative and nothing is booked, paid for or reserved. Locks last only until the page is reloaded.</p>
+        <p>The public agent files (<code>agent-manifest.json</code>, <code>splittrip.network.json</code>, <code>links.json</code>) are served with CORS so other agent sites can read them. Network URL: <code>./splittrip</code>.</p>
+      </div>
+    </footer>
+  </body>
+</html>

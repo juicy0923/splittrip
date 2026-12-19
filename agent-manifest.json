@@ -1,0 +1,83 @@
+{
+  "brand": "SplitTrip Assistant",
+  "networks": [
+    {
+      "name": "splittrip",
+      "front_man": "trip_coordinator",
+      "hocon": "./splittrip.network.json",
+      "description": "Ask SplitTrip's agent network to compare routes and stays, split costs against every traveler's budget, explain conflicts and lock a booking summary after you confirm.",
+      "tags": [
+        "agentified-website",
+        "open-agentic-web"
+      ],
+      "sample_queries": [
+        "Which trip scenarios are built in, and what does the current plan cost per person?",
+        "For the Seoul to Gangneung weekend, which train or bus leaves after 17:00 and still beats the Saturday 09:30 deadline?",
+        "For the Tokyo vs Osaka trip, which stay fits three travelers on mixed budgets?",
+        "On the Gwangju to Seoul to Wonju commute, which route arrives before 09:50, and what does the pre-trip night add?",
+        "Apply the conflict-free plan for the Gwangju commute and lock its booking summary.",
+        "Can you book the train tickets and pay for the hotel for us?"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Local agents and page-local actions only."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "splittrip",
+    "front_man": "trip_coordinator",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#0e7c7b"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "splittrip",
+        "front_man": "trip_coordinator",
+        "aliases": [
+          "splittrip",
+          "trip_coordinator"
+        ],
+        "url": "splittrip"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_trip_state",
+      "get_transit_options",
+      "get_stay_options",
+      "quote_plan",
+      "select_plan",
+      "finalize_trip"
+    ]
+  }
+}
