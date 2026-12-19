@@ -1,6 +1,7 @@
 # SplitTrip — Open Agentic Group Trip Planner
 
 **Live site:** https://juicy0923.github.io/splittrip/
+**Second HTTPS origin (Cloudflare Pages):** https://splittrip-open-agentic.pages.dev/ — the same v3 files, uploaded directly (project `splittrip-open-agentic`); verified live as the cross-origin peer of AgentLens (`https://juicy0923.github.io/agentlens/` → `quote_plan`, see [Live cross-origin caller](#live-cross-origin-caller-verified-2026-12-19))
 **Repository:** https://github.com/juicy0923/splittrip
 **Submission for:** Open Agentic Web Challenge ($13,000) — Stage 1 / MVP Profile 0.2 & 0.3
 
@@ -28,7 +29,7 @@ API key (BYOK); no server, no build step, no third-party scripts.
 
 ## Try it
 
-Open https://juicy0923.github.io/splittrip/ in a modern browser (or serve it locally as shown below).
+Open https://juicy0923.github.io/splittrip/ (or the Cloudflare Pages copy at https://splittrip-open-agentic.pages.dev/) in a modern browser (or serve it locally as shown below).
 
 1. **Pick a scenario** — one click loads travelers and budgets, route, departure window, hard deadline
    and stay dates:
@@ -90,7 +91,12 @@ node skills/agentify-website/scripts/serve_site.mjs /path/to/splittrip --port 80
 (`agent-manifest.json`, `splittrip.network.json`, `links.json`, `agent-mcp.json`, `.well-known/*`) and
 the sandbox-worker CSP. GitHub Pages sends `Access-Control-Allow-Origin: *` on its own, so the live site
 works there without a server. For other static hosts, `_headers` (Netlify/Cloudflare Pages format) is
-included with the same headers.
+included with the same headers. **Cloudflare Pages** (deployed at https://splittrip-open-agentic.pages.dev/)
+answers every probed path with `access-control-allow-origin: *` (manifest, network, links, bridge files and
+page), so the cross-origin reads and the bridge frame work there too. Cloudflare Pages' pretty URLs redirect
+`/index.html` → `/` and `/bridge/action-bridge.html` → `/bridge/action-bridge` with a 308 on the same origin;
+the bridge page resolves its relative `../runtime/action-bridge.js`, `./agent-manifest.json` and
+`./bridge-actions.js` after that redirect and answered the live cross-origin `quote_plan` call (verified below).
 
 ## Agent network
 
@@ -196,6 +202,27 @@ origin `https://juicy0923.github.io` (same-origin, not cross-origin); a separate
 for a truly cross-origin partner. An origin that is not listed receives an empty catalog and every
 execute call is refused with `Action is not exposed to this caller.`
 
+#### Live cross-origin caller (verified 2026-12-19)
+
+SplitTrip is now deployed a second time on **Cloudflare Pages**: `https://splittrip-open-agentic.pages.dev/`
+(direct upload of the v3 files at commit `2bd0907`; `bridge/action-bridge.html` is reachable there, and
+`CALLER_ORIGINS` already lists `https://juicy0923.github.io`, so no code change was needed). The live
+AgentLens inspector at `https://juicy0923.github.io/agentlens/` (v3, commit `21b54fb`) probed that origin
+and called its read-only bridge across the two HTTPS origins in headless Chrome:
+
+- Probe: `https://juicy0923.github.io` → `https://splittrip-open-agentic.pages.dev/` → **100/100 (A+)**, 0 errors,
+  0 warnings, 0 unverified, `Manifest · Readable`, `Network · Readable`, `Peer call · Not tested`, bridge URL
+  resolved to `https://splittrip-open-agentic.pages.dev/bridge/action-bridge.html`.
+- `quote_plan` `{scenarioId: "tokyo_osaka_split", transitId: "nozomi_205", stayId: "namba_river_hotel", splitMode: "equal"}`
+  → **`Bridge call · Verified (quote_plan)`** + **`Plan · Over budget`** (`A is ¥1,237 over budget`;
+  alternatives `Switch stays · Save ¥14,400` · `Keep the hotel · Change the split`), `execution_status: succeeded`.
+- Re-query with the alternative `stayId: "shinsekai_guesthouse"` → **`Plan · Ready to lock`** (`canLock: true · total ¥73,310`).
+- Static score stayed **100** after both calls, the security log stayed empty, the bridge iframe was removed,
+  and the exported JSON report carries `caller_origin: https://juicy0923.github.io`,
+  `target_origin: https://splittrip-open-agentic.pages.dev`, `action: quote_plan`, `execution_status: succeeded`,
+  `business_result.label: Plan · Ready to lock`, 17 checks and no secret patterns. 28/28 assertions passed;
+  see the challenge submission package (`agentlens-submission/V3_VERIFICATION.md`, screenshots `11-…`, `12-…`).
+
 **Input (strictly 4 fields, `additionalProperties: false`, all required)**
 
 | Field | Type | Notes |
@@ -286,8 +313,10 @@ caller gets an empty catalog and `Action is not exposed to this caller.`
 2. A caller page served from one of the listed origins — for example the same local test caller at
    `http://127.0.0.1:8089/caller.html?bridge=https://juicy0923.github.io/splittrip/bridge/action-bridge.html`
    — can frame the live bridge (an http page may embed an https frame) and run catalog + `quote_plan`.
-3. A companion site on another HTTPS origin is not live yet: add its origin to `CALLER_ORIGINS`, commit
-   and push. Until then, only the listed origins can call it.
+3. A companion site on another HTTPS origin needs its origin added to `CALLER_ORIGINS`, committed and pushed
+   (or uploaded again on that host). `https://juicy0923.github.io` is listed, so the live AgentLens site
+   (`https://juicy0923.github.io/agentlens/`) calls the Cloudflare Pages bridge
+   `https://splittrip-open-agentic.pages.dev/bridge/action-bridge.html` cross-origin (verified 2026-12-19, see above).
 
 ### Human-in-the-loop
 
@@ -330,7 +359,9 @@ irreversible on the page: a locked scenario freezes its radios and budget caps a
 - **`build_network.mjs --check`**: OK, all generated files up to date (bridge manifest loads
   `bridge-actions.js`; 0 warnings/errors).
 - **Official conformance**: local full check `Result: PASS`; live `--files-only` `PASS 22 / WARN 0 / FAIL 0`;
-  live full page check `Result: PASS` (the logs are kept in the challenge submission package).
+  live full page check `Result: PASS`; and on the Cloudflare Pages origin
+  (`https://splittrip-open-agentic.pages.dev/`) `--files-only` **PASS 22 / WARN 0 / FAIL 0** and the full page
+  check `Result: PASS` (the logs are kept in the challenge submission package).
 
 ## Conformance (official checker)
 
@@ -340,8 +371,10 @@ Checked with [`cognizant-ai-labs/agentic-web`](https://github.com/cognizant-ai-l
 - **Local** (`http://127.0.0.1:8088/ --local-site`): `Result: PASS` — P1 page.runs, P3 page.grounded,
   P4 page.asks, P5 page.partner, P6 page.key PASS; P2 page.model INFO (real model request skipped because
   `CONFORMANCE_OTARI_API_KEY` was not set); all file checks (S1, M1–M5, L1, N1–N12, F1, R1) PASS.
-- **Live** (`https://juicy0923.github.io/splittrip/`): run the same command after the repository is pushed and
-  GitHub Pages is enabled; the live result line is kept in the challenge submission package.
+- **Live — GitHub Pages** (`https://juicy0923.github.io/splittrip/`): files-only **PASS 22 / WARN 0 / FAIL 0**;
+  full page check `Result: PASS` (P1, P3–P6 PASS; P2 INFO without a provider key).
+- **Live — Cloudflare Pages** (`https://splittrip-open-agentic.pages.dev/`, 2026-12-19): files-only
+  **PASS 22 / WARN 0 / FAIL 0**; full page check `Result: PASS` (P1, P3–P6 PASS; P2 INFO without a provider key).
 
 With a real provider key set in `CONFORMANCE_OTARI_API_KEY` the same command also makes the one real
 model request (`P2 page.model`).
@@ -374,4 +407,4 @@ node conformance/check_site.mjs https://juicy0923.github.io/splittrip/
 - The browser calls the LLM provider directly, so the provider must allow CORS (Otari, OpenAI, OpenRouter, Anthropic, Gemini and others do; see the agentify-website provider notes).
 - Only actions marked `irreversible` ask first. `select_plan` is a reversible page write that runs without a dialog, by design; the spec asks the runtime to show writes too, and the confirmation gap is covered here because the plan lock is irreversible and asks.
 - A visitor-chosen custom model endpoint must be HTTPS (the page's CSP limits network calls to HTTPS).
-- `manifest.peer_policy` denies partner sites and MCP servers; SplitTrip's page agent calls no other site. The separate read-only action bridge is opt-in by exact `callerOrigins` and shares only `quote_plan`; a companion site on its own HTTPS origin is not deployed yet — the live demo and any same-account GitHub Pages site share `https://juicy0923.github.io`, so a genuinely cross-origin partner needs its own HTTPS origin added to `CALLER_ORIGINS` in `bridge/bridge-actions.js`.
+- `manifest.peer_policy` denies partner sites and MCP servers; SplitTrip's page agent calls no other site. The separate read-only action bridge is opt-in by exact `callerOrigins` and shares only `quote_plan`. Cross-origin use is live: AgentLens (`https://juicy0923.github.io/agentlens/`) calls the Cloudflare Pages deployment (`https://splittrip-open-agentic.pages.dev/`), whose origin is different from AgentLens's. A further partner on another HTTPS origin still needs its origin added to `CALLER_ORIGINS` in `bridge/bridge-actions.js`.
