@@ -127,8 +127,8 @@ Checked with [`cognizant-ai-labs/agentic-web`](https://github.com/cognizant-ai-l
 - **Local** (`http://127.0.0.1:8088/ --local-site`): `Result: PASS` — P1 page.runs, P3 page.grounded,
   P4 page.asks, P5 page.partner, P6 page.key PASS; P2 page.model INFO (real model request skipped because
   `CONFORMANCE_OTARI_API_KEY` was not set); all file checks (S1, M1–M5, L1, N1–N12, F1, R1) PASS.
-- **Live** (`https://juicy0923.github.io/splittrip/`): `Result: PASS` (see the transcript in the
-  submission package).
+- **Live** (`https://juicy0923.github.io/splittrip/`): run the same command after the repository is pushed and
+  GitHub Pages is enabled; the live result line is kept in the challenge submission package.
 
 With a real provider key set in `CONFORMANCE_OTARI_API_KEY` the same command also makes the one real
 model request (`P2 page.model`).
