@@ -329,8 +329,8 @@ irreversible on the page: a locked scenario freezes its radios and budget caps a
   390×844 mobile pass with no horizontal overflow. Screenshots `v3-01` … `v3-03`.
 - **`build_network.mjs --check`**: OK, all generated files up to date (bridge manifest loads
   `bridge-actions.js`; 0 warnings/errors).
-- **Official conformance**: local full check `Result: PASS`; live `--files-only` `PASS 22 / WARN 0 / FAIL 0`
-  (see the challenge submission package).
+- **Official conformance**: local full check `Result: PASS`; live `--files-only` `PASS 22 / WARN 0 / FAIL 0`;
+  live full page check `Result: PASS` (the logs are kept in the challenge submission package).
 
 ## Conformance (official checker)
 
