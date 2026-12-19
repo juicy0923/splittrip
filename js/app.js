@@ -44,6 +44,10 @@ export class PlannerPage {
     this.doc = doc;
     this.locked = {};
     this.drafts = {};
+    // Per-traveler budget caps the visitor typed on the sample trip screen, per scenario:
+    // { scenarioId: { travelerId: number } }. Missing entries use the sample budget.
+    this.customBudgets = {};
+    this.budgetUi = null;
     for (const scenario of SplitTripData.SCENARIOS) {
       this.drafts[scenario.id] = Planner.defaultDraft(scenario.id);
     }
@@ -58,6 +62,8 @@ export class PlannerPage {
     this.lockButton = this.doc.getElementById("lock-button");
     this.exportButton = this.doc.getElementById("export-ics");
     this.copyButton = this.doc.getElementById("copy-summary");
+    this.copyResultButton = this.doc.getElementById("copy-result");
+    this.shareButton = this.doc.getElementById("share-summary");
     this.toastNode = this.doc.getElementById("planner-toast");
     this.demoRunButton = this.doc.getElementById("demo-run");
     this.demoStopButton = this.doc.getElementById("demo-stop");
@@ -72,12 +78,19 @@ export class PlannerPage {
     if (this.copyButton) {
       this.copyButton.addEventListener("click", () => this.copySummary());
     }
+    if (this.copyResultButton) {
+      this.copyResultButton.addEventListener("click", () => this.copyResult());
+    }
+    if (this.shareButton) {
+      this.shareButton.addEventListener("click", () => this.shareSummary());
+    }
     if (this.demoRunButton) {
       this.demoRunButton.addEventListener("click", () => this.runGuidedDemo());
     }
     if (this.demoStopButton) {
       this.demoStopButton.addEventListener("click", () => this.stopGuidedDemo("Guided demo stopped. The page is still yours to use."));
     }
+    this.applyUrlState();
     this.render();
   }
 
@@ -114,10 +127,61 @@ export class PlannerPage {
     };
   }
 
-  /** Evaluate one scenario's current draft. */
+  /** Evaluate one scenario's current draft, using its effective budget caps. */
   evaluationFor(scenarioId) {
     const draft = this.draftFor(scenarioId);
-    return Planner.evaluatePlan(scenarioId, draft.transitOptionIds, draft.stayId, draft.splitStrategy);
+    return Planner.evaluatePlan(scenarioId, draft.transitOptionIds, draft.stayId, draft.splitStrategy, this.budgetsFor(scenarioId));
+  }
+
+  /**
+   * Effective personal budget caps for one scenario: { travelerId: number }.
+   * Custom caps typed on the page override the sample budget for that traveler. A locked
+   * scenario keeps the caps it was locked with.
+   */
+  budgetsFor(scenarioId) {
+    const scenario = Planner.scenario(scenarioId);
+    const out = {};
+    if (!scenario) {
+      return out;
+    }
+    const lockedRecord = this.locked[scenarioId];
+    if (lockedRecord && lockedRecord.budgets) {
+      return { ...lockedRecord.budgets };
+    }
+    const overrides = this.customBudgets[scenarioId] || {};
+    for (const traveler of scenario.travelers) {
+      out[traveler.id] = Object.hasOwn(overrides, traveler.id) ? overrides[traveler.id] : traveler.budgetPerPerson;
+    }
+    return out;
+  }
+
+  /** Whether one scenario uses any custom budget cap. */
+  hasCustomBudgets(scenarioId) {
+    const scenario = Planner.scenario(scenarioId);
+    if (!scenario) {
+      return false;
+    }
+    const caps = this.budgetsFor(scenarioId);
+    return scenario.travelers.some((traveler) => caps[traveler.id] !== traveler.budgetPerPerson);
+  }
+
+  /** The effective budget caps as plain rows for state, tools and the page. */
+  budgetRows(scenarioId) {
+    const scenario = Planner.scenario(scenarioId);
+    if (!scenario) {
+      return [];
+    }
+    const caps = this.budgetsFor(scenarioId);
+    return scenario.travelers.map((traveler) => ({
+      travelerId: traveler.id,
+      label: traveler.label,
+      name: Planner.shortLabel(traveler.label),
+      budgetPerPerson: caps[traveler.id],
+      budgetLabel: Planner.money(caps[traveler.id], scenario),
+      sampleBudgetPerPerson: traveler.budgetPerPerson,
+      sampleBudgetLabel: Planner.money(traveler.budgetPerPerson, scenario),
+      custom: caps[traveler.id] !== traveler.budgetPerPerson,
+    }));
   }
 
   /** Raise the page version after any visible change. */
@@ -152,7 +216,21 @@ export class PlannerPage {
       todayLabel: Planner.dayLabel(today),
       dataNote: SplitTripData.DATA_NOTE,
       splitStrategies: SplitTripData.SPLIT_STRATEGIES.map((id) => ({ id, label: SplitTripData.STRATEGY_LABELS[id] })),
-      scenarios: Planner.scenarioSummaries(),
+      scenarios: Planner.scenarioSummaries().map((summary) => {
+        const summaryScenario = Planner.scenario(summary.id);
+        const caps = this.budgetsFor(summary.id);
+        return {
+          ...summary,
+          travelers: summary.travelers.map((traveler) => ({
+            ...traveler,
+            budgetPerPerson: caps[traveler.id],
+            budgetPerPersonLabel: Planner.money(caps[traveler.id], summaryScenario),
+            sampleBudgetPerPerson: traveler.budgetPerPerson,
+            customBudget: caps[traveler.id] !== traveler.budgetPerPerson,
+          })),
+          customBudgets: this.hasCustomBudgets(summary.id),
+        };
+      }),
       activeScenarioId: this.activeScenarioId,
       activeDraft: {
         scenarioId: this.activeScenarioId,
@@ -160,6 +238,8 @@ export class PlannerPage {
         stayId: draft.stayId,
         splitStrategy: draft.splitStrategy,
         splitStrategyLabel: SplitTripData.STRATEGY_LABELS[draft.splitStrategy],
+        budgets: this.budgetRows(this.activeScenarioId),
+        customBudgets: this.hasCustomBudgets(this.activeScenarioId),
         locked: Boolean(this.locked[this.activeScenarioId]),
         quote: PlannerPage.compactQuote(evaluation),
       },
@@ -168,10 +248,10 @@ export class PlannerPage {
         about:
           "SplitTrip compares sample transit routes and stays for three built-in group-trip scenarios, splits costs against every traveler's budget, explains conflicts, and locks a session itinerary summary after the visitor confirms.",
         budgetRule:
-          "Every traveler's personal budget is a hard constraint. website_quote_plan reports overBudget, conflicts and canLock; the top status banner, the lock button and website_finalize_trip all use that same verdict, and a plan with anyone over budget cannot be locked.",
+          "Every traveler's personal budget is a hard constraint. The visitor can type custom budget caps per traveler on the page; website_get_trip_state, website_quote_plan, the top status banner, the lock button and website_finalize_trip all use those caps and that same verdict. A plan with anyone over budget cannot be locked.",
         cannot:
           "SplitTrip is a static demo: it cannot book, pay for, cancel or change real tickets or rooms, does not show live inventory, cannot email or message travelers, and stores nothing on a server. Locks and the page state last only until the page is reloaded.",
-        export: "The page exports the current plan as an .ics calendar file and copies a text summary.",
+        export: "The page exports the current plan as an .ics calendar file, copies a text summary, and shares the per-person result as text or a link that restores the plan and custom budget caps.",
         privacy:
           "The visitor's LLM API key stays in this browser and is sent only to the model provider the visitor picks. The sample dataset holds no personal data.",
       },
@@ -228,6 +308,8 @@ export class PlannerPage {
       issues: evaluation.issues.map((issue) => ({ severity: issue.severity, code: issue.code, message: issue.message })),
       overBudget: evaluation.overBudget,
       overBudgetRows: evaluation.overBudgetRows,
+      budgetCaps: evaluation.budgetCaps,
+      customBudgets: evaluation.customBudgets,
       conflictCount: evaluation.conflicts.length,
       warningCount: evaluation.warnings.length,
       canLock: evaluation.canLock,
@@ -235,49 +317,15 @@ export class PlannerPage {
   }
 
   /**
-   * The one status verdict that the banner, the lock button and finalize_trip share.
-   * A personal-budget overage is always a blocker (hard constraint), never "Ready to lock".
+   * The one status verdict that the banner, the lock button, finalize_trip and the
+   * read-only quote bridge share. Delegates to the pure Planner.verdict so the bridge
+   * frame never imports this page module.
    *
    * @param {Object} evaluation result of Planner.evaluatePlan
    * @return {Object} {state, headline, detail, canLock}
    */
   static verdict(evaluation) {
-    if (!evaluation || !evaluation.ok) {
-      return {
-        state: "error",
-        headline: "No plan to check",
-        detail: evaluation && evaluation.reason ? ` · ${evaluation.reason}` : "",
-        canLock: false,
-      };
-    }
-    const deadlineText = evaluation.deadline.text;
-    const totalText = `Total ${evaluation.costs.grandTotalLabel}`;
-    const overRows = evaluation.overBudgetRows || [];
-    if (overRows.length > 0) {
-      const others = evaluation.conflicts.filter((issue) => issue.code !== "over_budget");
-      const extra = others.length ? ` · Also ${others.length} other conflict${others.length > 1 ? "s" : ""}` : "";
-      return {
-        state: "over_budget",
-        headline: overRows.map((row) => row.text).join(" · "),
-        detail: ` · Personal budget is a hard limit${extra} · ${deadlineText} · ${totalText}`,
-        canLock: false,
-      };
-    }
-    if (evaluation.conflicts.length > 0) {
-      const count = evaluation.conflicts.length;
-      return {
-        state: "conflict",
-        headline: `Not ready: ${count} conflict${count > 1 ? "s" : ""}`,
-        detail: ` · ${deadlineText} · ${totalText}`,
-        canLock: false,
-      };
-    }
-    return {
-      state: "ready",
-      headline: "Ready to lock: no conflicts",
-      detail: ` · ${deadlineText} · ${totalText}`,
-      canLock: true,
-    };
+    return Planner.verdict(evaluation);
   }
 
   /**
@@ -319,19 +367,22 @@ export class PlannerPage {
     if (!SplitTripData.SPLIT_STRATEGIES.includes(strategy)) {
       return { ok: false, reason: `Unknown split strategy "${strategy}". Use "equal" or "budget_weighted".` };
     }
-    const evaluation = Planner.evaluatePlan(scenarioId, transitOptionIds, stayId, strategy);
+    const budgets = this.budgetsFor(scenarioId);
+    const evaluation = Planner.evaluatePlan(scenarioId, transitOptionIds, stayId, strategy, budgets);
     if (!evaluation.ok) {
       return evaluation;
     }
-    const suggestions = Planner.suggestPlans(scenarioId, evaluation, 3);
+    const suggestions = Planner.suggestPlans(scenarioId, evaluation, 3, budgets);
     const lockedHere = Boolean(this.locked[scenarioId]);
-    const alternatives = evaluation.overBudget && !lockedHere ? Planner.buildAlternatives(scenarioId, evaluation) : [];
+    const alternatives = evaluation.overBudget && !lockedHere ? Planner.buildAlternatives(scenarioId, evaluation, budgets) : [];
     return {
       ok: true,
       version: this.version,
       locked: lockedHere,
       scenarioId,
       quote: PlannerPage.compactQuote(evaluation),
+      budgets: this.budgetRows(scenarioId),
+      customBudgets: this.hasCustomBudgets(scenarioId),
       issues: evaluation.issues,
       conflicts: evaluation.conflicts,
       warnings: evaluation.warnings,
@@ -423,6 +474,7 @@ export class PlannerPage {
       this.render();
     }
     const evaluation = this.evaluationFor(scenarioId);
+    const budgets = this.budgetsFor(scenarioId);
     return {
       ok: true,
       changed,
@@ -430,6 +482,8 @@ export class PlannerPage {
       scenarioId,
       locked: false,
       quote: PlannerPage.compactQuote(evaluation),
+      budgets: this.budgetRows(scenarioId),
+      customBudgets: this.hasCustomBudgets(scenarioId),
       conflicts: evaluation.conflicts,
       warnings: evaluation.warnings,
       conflictCount: evaluation.conflicts.length,
@@ -438,7 +492,7 @@ export class PlannerPage {
       overBudgetTravelers: evaluation.overBudgetRows,
       canLock: evaluation.canLock,
       verdict: PlannerPage.verdict(evaluation),
-      alternatives: evaluation.overBudget ? Planner.buildAlternatives(scenarioId, evaluation) : [],
+      alternatives: evaluation.overBudget ? Planner.buildAlternatives(scenarioId, evaluation, budgets) : [],
     };
   }
 
@@ -446,24 +500,35 @@ export class PlannerPage {
    * Check whether the active plan can be locked now (read-only; used by the dialog).
    *
    * @param {number} expectedVersion the page version the caller saw
-   * @return {Object} {ok:true, details, evaluation} or {ok:false, reason}
+   * @param {string|null} scenarioId the scenario the caller saw (optional)
+   * @param {number|null} expectedTotal the grand total the caller saw (optional)
+   * @return {Object} {ok:true, details, evaluation} or {ok:false, reason, stale?}
    */
-  checkFinalize(expectedVersion) {
-    const scenarioId = this.activeScenarioId;
+  checkFinalize(expectedVersion, scenarioId = null, expectedTotal = null) {
+    const activeId = this.activeScenarioId;
     const scenario = this.activeScenario();
-    if (this.locked[scenarioId]) {
+    if (this.locked[activeId]) {
       return {
         ok: false,
-        reason: `${scenario.title} is already locked with summary ${this.locked[scenarioId].ref}. A locked summary cannot be locked again.`,
+        reason: `${scenario.title} is already locked with summary ${this.locked[activeId].ref}. A locked summary cannot be locked again.`,
+      };
+    }
+    if (scenarioId !== null && scenarioId !== undefined && scenarioId !== activeId) {
+      const snapshot = Planner.scenario(scenarioId);
+      return {
+        ok: false,
+        stale: true,
+        reason: `The page moved from ${snapshot ? snapshot.title : scenarioId} to ${scenario.title} while the confirmation was open. Nothing was locked; review the updated quote and confirm again.`,
       };
     }
     if (expectedVersion !== this.version) {
       return {
         ok: false,
+        stale: true,
         reason: `The plan on the page changed (page version is ${this.version}, not ${expectedVersion}). Read website_get_trip_state or website_quote_plan again and confirm the current plan.`,
       };
     }
-    const evaluation = this.evaluationFor(scenarioId);
+    const evaluation = this.evaluationFor(activeId);
     if (!evaluation.ok) {
       return { ok: false, reason: evaluation.reason };
     }
@@ -471,7 +536,7 @@ export class PlannerPage {
       if (evaluation.overBudget) {
         // Personal budget is a hard constraint: refuse and name the exact overage and the two fixes.
         const verdict = PlannerPage.verdict(evaluation);
-        const alternatives = Planner.buildAlternatives(scenarioId, evaluation);
+        const alternatives = Planner.buildAlternatives(activeId, evaluation, this.budgetsFor(activeId));
         const altText = alternatives.length
           ? ` Fix it first with one of these: ${alternatives.map((alt) => `${alt.label} (${alt.detail})`).join(" OR ")}.`
           : " Fix it first with a plan that keeps every traveler within budget.";
@@ -486,6 +551,13 @@ export class PlannerPage {
       return {
         ok: false,
         reason: `Resolve these conflicts first: ${evaluation.conflicts.map((issue) => issue.message).join(" ")}`,
+      };
+    }
+    if (expectedTotal !== null && expectedTotal !== undefined && Number.isFinite(expectedTotal) && expectedTotal !== evaluation.costs.grandTotal) {
+      return {
+        ok: false,
+        stale: true,
+        reason: `The total changed from ${Planner.money(expectedTotal, scenario)} to ${evaluation.costs.grandTotalLabel} while the confirmation was open. Nothing was locked; review the updated quote and confirm again.`,
       };
     }
     const details = {
@@ -504,13 +576,18 @@ export class PlannerPage {
 
   /**
    * Lock the active trip summary (irreversible). The runtime asks the visitor first.
+   * The page's own lock button also passes the scenarioId, expectedVersion and
+   * expectedTotal it showed in the confirmation dialog; the lock is refused if any of
+   * them no longer matches what is on the page.
    *
-   * @param {Object} args {expectedVersion}
-   * @return {Object} receipt, or {ok:false, reason}
+   * @param {Object} args {expectedVersion, scenarioId?, expectedTotal?}
+   * @return {Object} receipt, or {ok:false, reason, stale?}
    */
   finalizeTrip(args) {
     const expectedVersion = args && Number.isInteger(args.expectedVersion) ? args.expectedVersion : null;
-    const check = this.checkFinalize(expectedVersion);
+    const snapshotScenarioId = args && typeof args.scenarioId === "string" ? args.scenarioId : null;
+    const expectedTotal = args && Number.isInteger(args.expectedTotal) ? args.expectedTotal : null;
+    const check = this.checkFinalize(expectedVersion, snapshotScenarioId, expectedTotal);
     if (!check.ok) {
       const refused = { ok: false, reason: check.reason };
       if (check.overBudget) {
@@ -518,12 +595,16 @@ export class PlannerPage {
         refused.overBudgetTravelers = check.overBudgetTravelers;
         refused.alternatives = check.alternatives;
       }
+      if (check.stale) {
+        refused.stale = true;
+      }
       return refused;
     }
     const scenarioId = this.activeScenarioId;
     const scenario = this.activeScenario();
     const draft = this.draftFor(scenarioId);
     const evaluation = check.evaluation;
+    const budgets = this.budgetsFor(scenarioId);
     const ref = PlannerPage.newReference();
     const lockedAt = new Date().toISOString();
     const summaryText = Planner.planText(scenario, evaluation, ref);
@@ -535,7 +616,11 @@ export class PlannerPage {
       splitStrategy: draft.splitStrategy,
       summaryText,
       totalLabel: evaluation.costs.grandTotalLabel,
+      grandTotal: evaluation.costs.grandTotal,
       perPersonLabels: evaluation.split.map((row) => `${row.label} ${row.totalLabel}`),
+      expectedVersion,
+      budgets: { ...budgets },
+      customBudgets: this.hasCustomBudgets(scenarioId),
     };
     this.touch();
     this.render();
@@ -546,6 +631,8 @@ export class PlannerPage {
       lockedAt,
       summary: summaryText,
       totalLabel: evaluation.costs.grandTotalLabel,
+      grandTotal: evaluation.costs.grandTotal,
+      expectedVersion,
       perPersonLabels: evaluation.split.map((row) => `${row.label} ${row.totalLabel}`),
       nextStep: "This session itinerary summary cannot be changed on the page. Export it as an .ics file or copy the summary. Nothing was booked or paid for.",
     };
@@ -630,23 +717,24 @@ export class PlannerPage {
       this.showToast(`${scenario.title} is already locked with summary ${this.locked[scenarioId].ref}.`);
       return;
     }
-    // Snapshot what the visitor is about to confirm before the dialog opens: the page
-    // version and the total shown for it. The dialog can stay open while the draft
-    // changes (for example, the assistant applies another plan), so confirming may
-    // lock only the snapshot that was displayed.
+    // Snapshot what the visitor is about to confirm before the dialog opens: the
+    // scenario, the page version and the total shown for it. The dialog can stay open
+    // while the page changes (for example, the assistant applies another plan or
+    // switches scenario), so confirming may lock only the exact snapshot displayed.
     const expectedVersion = this.version;
-    const check = this.checkFinalize(expectedVersion);
+    const check = this.checkFinalize(expectedVersion, scenarioId);
     if (!check.ok) {
       this.showToast(check.reason);
       return;
     }
     const shownTotal = check.evaluation.costs.grandTotalLabel;
+    const shownTotalAmount = check.evaluation.costs.grandTotal;
     const item = {
       action: "finalize_trip",
-      description: `Lock this session itinerary summary (total ${shownTotal})`,
+      description: `Lock this session itinerary summary for ${scenario.title} (total ${shownTotal})`,
       origin: typeof location !== "undefined" ? location.origin : "",
       effect: "irreversible",
-      arguments: { expectedVersion },
+      arguments: { scenarioId, expectedVersion, expectedTotal: shownTotalAmount },
     };
     let confirmed = false;
     if (this.doc.defaultView && this.doc.defaultView.__splitTripMount) {
@@ -665,13 +753,25 @@ export class PlannerPage {
       this.showToast("Lock cancelled. Nothing changed.");
       return;
     }
-    // Pass the captured expectedVersion (never re-read this.version): finalizeTrip
-    // refuses if the draft changed while the confirmation was open.
-    const receipt = this.finalizeTrip({ expectedVersion });
+    // Pass the captured scenarioId, expectedVersion and expectedTotal (never re-read
+    // them): finalizeTrip refuses if the scenario, draft or total changed while the
+    // confirmation was open, so the amount the visitor approved is always the amount saved.
+    const receipt = this.finalizeTrip({ scenarioId, expectedVersion, expectedTotal: shownTotalAmount });
     if (!receipt.ok) {
-      const currentTotal = this.evaluationFor(this.activeScenarioId).costs.grandTotalLabel;
-      if (expectedVersion !== this.version || currentTotal !== shownTotal) {
-        this.showToast("Draft changed while confirmation was open — review the updated total and lock again.");
+      if (receipt.stale) {
+        // Show the latest quote again (banner, split table, alternatives, lock button)
+        // and ask the visitor to confirm the updated plan again.
+        this.render();
+        const currentEvaluation = this.evaluationFor(this.activeScenarioId);
+        const currentVerdict = PlannerPage.verdict(currentEvaluation);
+        const currentScenario = this.activeScenario();
+        if (this.activeScenarioId !== scenarioId) {
+          this.showToast(`The page moved from ${scenario.title} to ${currentScenario.title} while confirmation was open — the updated quote is now ${currentEvaluation.costs.grandTotalLabel}. Nothing was locked; review the updated quote and confirm again.`);
+        } else if (currentEvaluation.ok && (currentEvaluation.overBudget || currentEvaluation.conflicts.length)) {
+          this.showToast(`Draft changed while confirmation was open — the updated quote is now ${currentEvaluation.costs.grandTotalLabel} (${currentVerdict.headline}). Nothing was locked; review the updated quote and confirm again.`);
+        } else {
+          this.showToast("Draft changed while confirmation was open — review the updated total and lock again.");
+        }
       } else {
         this.showToast(receipt.reason);
       }
@@ -683,7 +783,7 @@ export class PlannerPage {
     const scenarioId = this.activeScenarioId;
     const draft = this.draftFor(scenarioId);
     const record = this.locked[scenarioId];
-    const ics = Planner.buildIcs(scenarioId, draft.transitOptionIds, draft.stayId, draft.splitStrategy, record ? record.ref : null);
+    const ics = Planner.buildIcs(scenarioId, draft.transitOptionIds, draft.stayId, draft.splitStrategy, record ? record.ref : null, this.budgetsFor(scenarioId));
     if (!ics) {
       this.showToast("No plan to export yet.");
       return;
@@ -716,6 +816,258 @@ export class PlannerPage {
     } catch (error) {
       this.showToast("Could not copy automatically. Select the summary on the page instead.");
     }
+  }
+
+  // ------------------------------------------------- personal result & sharing
+
+  /** Shareable result text: selected plan, per-person shares and budget fit. */
+  resultText() {
+    const scenario = this.activeScenario();
+    const evaluation = this.evaluationFor(this.activeScenarioId);
+    const record = this.locked[this.activeScenarioId];
+    if (!evaluation.ok) {
+      return "";
+    }
+    return Planner.shareText(scenario, evaluation, record ? record.ref : null);
+  }
+
+  /** Shareable URL that restores this scenario, plan, split and custom budget caps. */
+  shareUrl() {
+    const scenario = this.activeScenario();
+    const draft = this.draftFor(scenario.id);
+    const params = new URLSearchParams();
+    params.set("scenario", scenario.id);
+    params.set("transit", draft.transitOptionIds.join("+"));
+    params.set("stay", draft.stayId);
+    params.set("split", draft.splitStrategy);
+    if (this.hasCustomBudgets(scenario.id)) {
+      const caps = this.budgetsFor(scenario.id);
+      params.set("budgets", scenario.travelers.map((traveler) => caps[traveler.id]).join(","));
+    }
+    const view = PlannerPage.currentLocation(this.doc);
+    const base = view && view.origin && view.origin !== "null" ? `${view.origin}${view.pathname || "/"}` : "";
+    return `${base}?${params.toString()}#planner`;
+  }
+
+  /** Copy the per-person result (shares, budget fit, selected plan) as text. */
+  async copyResult() {
+    const text = this.resultText();
+    if (!text) {
+      this.showToast("No plan to copy yet.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      this.showToast("Result copied — per-person shares, budget fit and the selected plan.");
+    } catch (error) {
+      this.showToast("Could not copy automatically. Select the result on the page instead.");
+    }
+  }
+
+  /** Share or copy the result text plus a link that reopens this exact plan. */
+  async shareSummary() {
+    const text = this.resultText();
+    if (!text) {
+      this.showToast("No plan to share yet.");
+      return;
+    }
+    const url = this.shareUrl();
+    const full = `${text}\n\nOpen this plan in SplitTrip: ${url}`;
+    const nav = typeof navigator !== "undefined" ? navigator : null;
+    if (nav && typeof nav.share === "function") {
+      try {
+        await nav.share({ title: "SplitTrip result", text, url });
+        this.showToast("Shared.");
+        return;
+      } catch (error) {
+        if (error && error.name === "AbortError") {
+          this.showToast("Share cancelled.");
+          return;
+        }
+      }
+    }
+    if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
+      try {
+        await nav.clipboard.writeText(full);
+        this.showToast("Summary and link copied — paste them to share.");
+        return;
+      } catch (error) {
+        // Fall through to the message below.
+      }
+    }
+    this.showToast("Could not share automatically. Copy the result and the link from the address bar instead.");
+  }
+
+  /** The current page location (browser global or the view's location), if any. */
+  static currentLocation(doc) {
+    if (typeof location !== "undefined" && location && typeof location.origin === "string" && location.origin !== "null") {
+      return location;
+    }
+    const view = doc && doc.defaultView ? doc.defaultView.location : null;
+    return view && typeof view.origin === "string" ? view : null;
+  }
+
+  // -------------------------------------------------------- custom budget caps
+
+  /**
+   * Set or clear custom budget caps for one scenario: { travelerId: number }.
+   * A cap equal to the sample budget clears the override. The banner, split table,
+   * alternatives and lock rule re-check immediately with the new caps.
+   *
+   * @param {string} scenarioId the scenario
+   * @param {Object} updates { travelerId: number }
+   * @return {Object} result with the updated verdict and alternatives
+   */
+  applyBudgets(scenarioId, updates) {
+    const scenario = Planner.scenario(scenarioId);
+    if (!scenario) {
+      return { ok: false, reason: `Unknown scenario "${scenarioId}". Use one of: ${Planner.scenarioIds().join(", ")}.` };
+    }
+    if (this.locked[scenarioId]) {
+      return { ok: false, reason: `${scenario.title} is already locked; its budget caps cannot be changed.` };
+    }
+    if (!updates || typeof updates !== "object" || Array.isArray(updates)) {
+      return { ok: false, reason: "Give budget caps as an object of traveler id to number." };
+    }
+    const next = { ...(this.customBudgets[scenarioId] || {}) };
+    let changed = false;
+    for (const [travelerId, raw] of Object.entries(updates)) {
+      const traveler = scenario.travelers.find((item) => item.id === travelerId);
+      if (!traveler) {
+        return { ok: false, reason: `Unknown traveler "${travelerId}" for ${scenario.title}.` };
+      }
+      const value = typeof raw === "string" ? Number(raw) : raw;
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1000000000) {
+        return { ok: false, reason: `Budget cap for ${traveler.label} must be a number from 0 to 1,000,000,000.` };
+      }
+      const rounded = Math.round(value);
+      const had = Object.hasOwn(next, travelerId);
+      if (rounded === traveler.budgetPerPerson) {
+        if (had) {
+          delete next[travelerId];
+          changed = true;
+        }
+      } else if (!had || next[travelerId] !== rounded) {
+        next[travelerId] = rounded;
+        changed = true;
+      }
+    }
+    if (Object.keys(next).length) {
+      this.customBudgets[scenarioId] = next;
+    } else {
+      delete this.customBudgets[scenarioId];
+    }
+    if (changed) {
+      this.touch();
+      if (scenarioId === this.activeScenarioId) {
+        // Repaint the results but keep the budget inputs that still have focus.
+        this.renderSummary();
+        this.renderSplit();
+        this.renderBudgetStatus();
+      }
+    }
+    const evaluation = this.evaluationFor(scenarioId);
+    const budgets = this.budgetsFor(scenarioId);
+    return {
+      ok: true,
+      changed,
+      version: this.version,
+      scenarioId,
+      budgets: this.budgetRows(scenarioId),
+      customBudgets: this.hasCustomBudgets(scenarioId),
+      overBudget: evaluation.ok ? evaluation.overBudget : false,
+      canLock: evaluation.ok ? evaluation.canLock : false,
+      verdict: PlannerPage.verdict(evaluation),
+      split: evaluation.ok ? evaluation.split : [],
+      alternatives: evaluation.ok && evaluation.overBudget ? Planner.buildAlternatives(scenarioId, evaluation, budgets) : [],
+    };
+  }
+
+  /** Apply one budget input's value from the page's inline control. */
+  uiSetBudget(travelerId, rawValue) {
+    if (rawValue === "" || rawValue === null || rawValue === undefined) {
+      return false;
+    }
+    const value = Number(rawValue);
+    if (!Number.isFinite(value) || value < 0) {
+      return false;
+    }
+    const result = this.applyBudgets(this.activeScenarioId, { [travelerId]: value });
+    if (!result.ok) {
+      this.showToast(result.reason);
+      return false;
+    }
+    return true;
+  }
+
+  /** Put one scenario's budget caps back to the sample budgets. */
+  resetBudgets() {
+    const scenario = this.activeScenario();
+    if (this.locked[scenario.id]) {
+      return;
+    }
+    if (!this.hasCustomBudgets(scenario.id)) {
+      this.showToast("Already using the sample budgets.");
+      return;
+    }
+    delete this.customBudgets[scenario.id];
+    this.touch();
+    this.render();
+    this.showToast("Budget caps reset to the sample budgets.");
+  }
+
+  /**
+   * Restore a shared plan from the URL: ?scenario=...&transit=...&stay=...&split=...&budgets=...
+   * Unknown or invalid parts are ignored and the sample defaults fill the rest.
+   */
+  applyUrlState() {
+    const view = PlannerPage.currentLocation(this.doc);
+    if (!view || typeof view.search !== "string" || !view.search) {
+      return false;
+    }
+    const params = new URLSearchParams(view.search);
+    const scenarioId = params.get("scenario");
+    const scenario = Planner.scenario(scenarioId);
+    if (!scenario) {
+      return false;
+    }
+    const draft = Planner.defaultDraft(scenario.id);
+    const transit = (params.get("transit") || "").split("+").map((value) => value.trim()).filter(Boolean);
+    const transitOk = transit.length === scenario.legs.length
+      && scenario.legs.every((leg, index) => scenario.transitOptions.some((option) => option.id === transit[index] && option.legId === leg.id));
+    const stayId = params.get("stay") || "";
+    const stayOk = scenario.stays.some((stay) => stay.id === stayId);
+    const split = params.get("split") || "";
+    const splitOk = SplitTripData.SPLIT_STRATEGIES.includes(split);
+    const overrides = {};
+    const budgetsRaw = params.get("budgets");
+    if (budgetsRaw) {
+      const parts = budgetsRaw.split(",").map((value) => Number(value.trim()));
+      const valid = parts.length === scenario.travelers.length
+        && parts.every((value) => Number.isFinite(value) && value >= 0 && value <= 1000000000);
+      if (valid) {
+        scenario.travelers.forEach((traveler, index) => {
+          const rounded = Math.round(parts[index]);
+          if (rounded !== traveler.budgetPerPerson) {
+            overrides[traveler.id] = rounded;
+          }
+        });
+      }
+    }
+    this.activeScenarioId = scenario.id;
+    this.drafts[scenario.id] = {
+      transitOptionIds: transitOk ? transit : draft.transitOptionIds,
+      stayId: stayOk ? stayId : draft.stayId,
+      splitStrategy: splitOk ? split : draft.splitStrategy,
+    };
+    if (Object.keys(overrides).length) {
+      this.customBudgets[scenario.id] = overrides;
+    }
+    if (this.toastNode) {
+      this.toastNode.textContent = "";
+    }
+    this.showToast("Loaded the shared plan from this link.");
+    return true;
   }
 
   /** Show a short page message. */
@@ -822,6 +1174,7 @@ export class PlannerPage {
     this.renderTransit();
     this.renderStay();
     this.renderSplit();
+    this.renderBudgetPanel();
   }
 
   renderScenarioCards() {
@@ -884,12 +1237,15 @@ export class PlannerPage {
       el(this.doc, "div", {}, [el(this.doc, "dt", { text: "Hard deadline" }), el(this.doc, "dd", { text: Planner.dateTimeLabel(scenario.deadline) })]),
       el(this.doc, "div", {}, [el(this.doc, "dt", { text: "Stay" }), el(this.doc, "dd", { text: scenario.stayNightLabel })]),
     ]);
-    const budgetRow = el(this.doc, "div", { className: "traveler-chips" }, scenario.travelers.map((traveler) =>
-      el(this.doc, "span", { className: "traveler-chip" }, [
+    const caps = this.budgetsFor(scenario.id);
+    const budgetRow = el(this.doc, "div", { className: "traveler-chips" }, scenario.travelers.map((traveler) => {
+      const cap = caps[traveler.id];
+      const custom = cap !== traveler.budgetPerPerson;
+      return el(this.doc, "span", { className: `traveler-chip${custom ? " is-custom" : ""}` }, [
         el(this.doc, "strong", { text: traveler.label }),
-        el(this.doc, "span", { text: `budget ${Planner.money(traveler.budgetPerPerson, scenario)}` }),
-      ]),
-    ));
+        el(this.doc, "span", { text: `budget ${Planner.money(cap, scenario)}${custom ? " (custom)" : ""}` }),
+      ]);
+    }));
     host.append(titleRow, facts, budgetRow);
     if (evaluation.ok) {
       const verdict = PlannerPage.verdict(evaluation);
@@ -909,7 +1265,7 @@ export class PlannerPage {
       ]);
       host.append(banner);
       if (!locked && evaluation.overBudget) {
-        const alternatives = Planner.buildAlternatives(scenario.id, evaluation);
+        const alternatives = Planner.buildAlternatives(scenario.id, evaluation, caps);
         if (alternatives.length) {
           const cards = el(this.doc, "div", {
             className: "alternatives",
@@ -1068,6 +1424,7 @@ export class PlannerPage {
     const draft = this.draftFor(scenario.id);
     const locked = Boolean(this.locked[scenario.id]);
     const evaluation = this.evaluationFor(scenario.id);
+    const budgets = this.budgetsFor(scenario.id);
     if (!evaluation.ok) {
       host.append(el(this.doc, "p", { className: "note", text: evaluation.reason }));
       this.renderLockPanel(null);
@@ -1130,9 +1487,9 @@ export class PlannerPage {
     const suggestions = el(this.doc, "div", { className: "suggestions" });
     if (evaluation.conflicts.length || evaluation.warnings.length) {
       // The two headline budget alternatives are already shown in the banner; do not repeat them here.
-      const alternatives = evaluation.overBudget ? Planner.buildAlternatives(scenario.id, evaluation) : [];
+      const alternatives = evaluation.overBudget ? Planner.buildAlternatives(scenario.id, evaluation, budgets) : [];
       const altKeys = new Set(alternatives.map((alt) => `${alt.args.transitOptionIds.join("+")}|${alt.args.stayId}|${alt.args.splitStrategy}`));
-      const list = Planner.suggestPlans(scenario.id, evaluation, 5)
+      const list = Planner.suggestPlans(scenario.id, evaluation, 5, budgets)
         .filter((suggestion) => !altKeys.has(`${suggestion.transitOptionIds.join("+")}|${suggestion.stayId}|${suggestion.splitStrategy}`))
         .slice(0, 3);
       if (list.length) {
@@ -1195,6 +1552,12 @@ export class PlannerPage {
     if (this.copyButton) {
       this.copyButton.disabled = !evaluation;
     }
+    if (this.copyResultButton) {
+      this.copyResultButton.disabled = !evaluation || !evaluation.ok;
+    }
+    if (this.shareButton) {
+      this.shareButton.disabled = !evaluation || !evaluation.ok;
+    }
     if (status) {
       if (locked) {
         status.textContent = `Locked for this session on ${new Date(locked.lockedAt).toLocaleString()} · summary ${locked.ref}. This session itinerary summary cannot be undone on the page; it does not book or pay for anything.`;
@@ -1211,6 +1574,105 @@ export class PlannerPage {
       lockedHost.replaceChildren();
       if (locked) {
         lockedHost.append(el(this.doc, "pre", { className: "receipt-text", text: locked.summaryText }));
+      }
+    }
+  }
+
+  /** Paint the inline custom budget cap control (navy minimalist, no rebuild while typing). */
+  renderBudgetPanel() {
+    const host = this.doc.getElementById("budget-customizer");
+    if (!host) {
+      return;
+    }
+    host.replaceChildren();
+    this.budgetUi = null;
+    const scenario = this.activeScenario();
+    const locked = Boolean(this.locked[scenario.id]);
+    const caps = this.budgetsFor(scenario.id);
+    const custom = this.hasCustomBudgets(scenario.id);
+    const statusId = "budget-status";
+    const state = el(this.doc, "span", { className: `budget-state${custom ? " is-custom" : ""}` });
+    const status = el(this.doc, "p", { className: "budget-status", attrs: { id: statusId, role: "status", "aria-live": "polite" } });
+    const inputs = {};
+    const fields = scenario.travelers.map((traveler) => {
+      const input = el(this.doc, "input", {
+        className: "budget-input",
+        attrs: {
+          type: "number",
+          min: "0",
+          step: "100",
+          inputmode: "numeric",
+          value: String(caps[traveler.id]),
+          "data-traveler-id": traveler.id,
+          "aria-label": `${traveler.label} budget cap (${scenario.currency})`,
+          "aria-describedby": statusId,
+          disabled: locked,
+        },
+      });
+      inputs[traveler.id] = input;
+      input.addEventListener("input", () => {
+        if (input.value === "") {
+          return;
+        }
+        const value = Number(input.value);
+        if (!Number.isFinite(value) || value < 0) {
+          return;
+        }
+        const applied = this.applyBudgets(scenario.id, { [traveler.id]: value });
+        if (!applied.ok) {
+          this.showToast(applied.reason);
+        }
+      });
+      return el(this.doc, "label", { className: "budget-field" }, [
+        el(this.doc, "span", { className: "budget-name", text: traveler.label }),
+        el(this.doc, "span", { className: "budget-input-wrap" }, [
+          el(this.doc, "span", { className: "budget-currency", text: scenario.currencySymbol, attrs: { "aria-hidden": "true" } }),
+          input,
+        ]),
+      ]);
+    });
+    const reset = el(this.doc, "button", { className: "button button-ghost button-small", attrs: { type: "button", id: "reset-budgets" }, text: "Reset to sample budgets" });
+    reset.disabled = locked || !custom;
+    reset.addEventListener("click", () => this.resetBudgets());
+    host.append(
+      el(this.doc, "div", { className: "budget-head" }, [
+        el(this.doc, "div", {}, [
+          el(this.doc, "h3", { text: "Your budget caps" }),
+          el(this.doc, "p", { className: "panel-hint", text: "Type each traveler's personal budget cap — the banner, split table and lock rule re-check instantly. Personal budget is a hard limit." }),
+        ]),
+        state,
+      ]),
+      el(this.doc, "div", { className: "budget-inputs" }, fields),
+      el(this.doc, "div", { className: "budget-foot" }, [reset, status]),
+    );
+    this.budgetUi = { inputs, status, state, reset };
+    this.renderBudgetStatus();
+  }
+
+  /** Refresh the budget control's state label and status line without rebuilding its inputs. */
+  renderBudgetStatus() {
+    if (!this.budgetUi) {
+      return;
+    }
+    const scenario = this.activeScenario();
+    const evaluation = this.evaluationFor(scenario.id);
+    const custom = this.hasCustomBudgets(scenario.id);
+    if (this.budgetUi.state) {
+      this.budgetUi.state.textContent = custom ? "Custom budgets" : "Sample budgets";
+      this.budgetUi.state.className = `budget-state${custom ? " is-custom" : ""}`;
+    }
+    if (this.budgetUi.reset) {
+      this.budgetUi.reset.disabled = Boolean(this.locked[scenario.id]) || !custom;
+    }
+    if (this.budgetUi.status) {
+      if (!evaluation.ok) {
+        this.budgetUi.status.textContent = evaluation.reason;
+      } else if (evaluation.overBudget) {
+        this.budgetUi.status.textContent = `${evaluation.overBudgetRows.map((row) => row.text).join(" · ")} — lock blocked.`;
+      } else if (evaluation.conflicts.length) {
+        this.budgetUi.status.textContent = `Conflicts: ${evaluation.conflicts.length} — lock blocked.`;
+      } else {
+        this.budgetUi.status.textContent = `All ${scenario.travelers.length} traveler${scenario.travelers.length > 1 ? "s" : ""} within budget — ready to lock.`;
       }
     }
   }

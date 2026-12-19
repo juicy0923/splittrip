@@ -14,6 +14,8 @@ export const SplitTripData = {
     "SplitTrip uses a small curated sample dataset. Timetables, fares and room rates are " +
     "illustrative sample values for planning practice, not live inventory. Nothing here " +
     "books, pays for or reserves a real ticket or room.",
+  // Shown on the sample trip screen, in shared results and in the README.
+  SAMPLE_NOTE: "Sample fares & stay rates (illustrative only)",
   SPLIT_STRATEGIES: ["equal", "budget_weighted"],
   STRATEGY_LABELS: {
     equal: "Split shared stay cost equally",

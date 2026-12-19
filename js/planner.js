@@ -390,11 +390,33 @@ export class Planner {
   }
 
   /**
+   * Travelers with their effective personal budget caps. A visitor can type custom caps
+   * on the sample trip screen; those override the sample budget for one traveler id.
+   * Anything else (missing, non-numeric or negative) falls back to the sample budget.
+   *
+   * @param {Object} scenario the scenario
+   * @param {Object|null} budgets optional map { travelerId: number }
+   * @return {Array} travelers with budgetPerPerson set to the effective cap
+   */
+  static travelersWithBudgets(scenario, budgets) {
+    return scenario.travelers.map((traveler) => {
+      const raw = budgets && Object.hasOwn(budgets, traveler.id) ? Number(budgets[traveler.id]) : NaN;
+      const budget = Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : traveler.budgetPerPerson;
+      return { ...traveler, budgetPerPerson: budget, customBudget: budget !== traveler.budgetPerPerson };
+    });
+  }
+
+  /**
    * Evaluate a complete plan: connections, deadline, stay fit, costs and the split.
    *
+   * @param {string} scenarioId the scenario
+   * @param {Array} transitOptionIds one option id per leg
+   * @param {string} stayId the stay id
+   * @param {string} strategy "equal" or "budget_weighted"
+   * @param {Object|null} budgets optional custom budget caps { travelerId: number }
    * @return {Object} {ok:true, ...} or {ok:false, reason}
    */
-  static evaluatePlan(scenarioId, transitOptionIds, stayId, strategy) {
+  static evaluatePlan(scenarioId, transitOptionIds, stayId, strategy, budgets = null) {
     const scenario = Planner.scenario(scenarioId);
     if (!scenario) {
       return { ok: false, reason: `Unknown scenario "${scenarioId}". Use one of: ${Planner.scenarioIds().join(", ")}.` };
@@ -533,7 +555,7 @@ export class Planner {
     }
 
     // 5. Costs.
-    const travelers = scenario.travelers;
+    const travelers = Planner.travelersWithBudgets(scenario, budgets);
     const stayQuote = Planner.stayQuote(scenario, stay);
     const transitPerPerson = options.reduce((sum, option) => sum + option.pricePerPerson, 0);
     const transitTotal = transitPerPerson * travelers.length;
@@ -621,6 +643,18 @@ export class Planner {
       conflicts,
       warnings,
       budgetHardLimit: true,
+      customBudgets: travelers.some((traveler) => traveler.customBudget),
+      budgetCaps: travelers.map((traveler) => ({
+        travelerId: traveler.id,
+        label: traveler.label,
+        name: Planner.shortLabel(traveler.label),
+        budgetPerPerson: traveler.budgetPerPerson,
+        budgetLabel: Planner.money(traveler.budgetPerPerson, scenario),
+        sampleBudgetPerPerson: traveler.customBudget
+          ? scenario.travelers.find((item) => item.id === traveler.id).budgetPerPerson
+          : traveler.budgetPerPerson,
+        custom: traveler.customBudget,
+      })),
       overBudget: overBudgetRows.length > 0,
       overBudgetRows: overBudgetRows.map((row) => ({
         travelerId: row.travelerId,
@@ -646,7 +680,7 @@ export class Planner {
    * @param {Object} evaluation the result of evaluatePlan for the current draft
    * @return {Array} alternatives with their computed amounts and the args to select_plan
    */
-  static buildAlternatives(scenarioId, evaluation) {
+  static buildAlternatives(scenarioId, evaluation, budgets = null) {
     const scenario = Planner.scenario(scenarioId);
     if (!scenario || !evaluation || !evaluation.ok || !evaluation.overBudget) {
       return [];
@@ -664,7 +698,7 @@ export class Planner {
       if (stay.id === evaluation.stay.id) {
         continue;
       }
-      const candidate = Planner.evaluatePlan(scenarioId, currentIds, stay.id, evaluation.splitStrategy);
+      const candidate = Planner.evaluatePlan(scenarioId, currentIds, stay.id, evaluation.splitStrategy, budgets);
       if (!candidate.ok || candidate.conflicts.length > 0) {
         continue;
       }
@@ -702,7 +736,7 @@ export class Planner {
       if (strategy === evaluation.splitStrategy) {
         continue;
       }
-      const candidate = Planner.evaluatePlan(scenarioId, currentIds, evaluation.stay.id, strategy);
+      const candidate = Planner.evaluatePlan(scenarioId, currentIds, evaluation.stay.id, strategy, budgets);
       if (!candidate.ok || candidate.conflicts.length > 0) {
         continue;
       }
@@ -746,7 +780,7 @@ export class Planner {
    * @param {number} limit how many to return
    * @return {Array} suggestions with their changes
    */
-  static suggestPlans(scenarioId, current, limit = 3) {
+  static suggestPlans(scenarioId, current, limit = 3, budgets = null) {
     const scenario = Planner.scenario(scenarioId);
     if (!scenario) {
       return [];
@@ -764,7 +798,7 @@ export class Planner {
             if (key === `${currentIds}|${currentStay}|${currentStrategy}`) {
               continue;
             }
-            const evaluation = Planner.evaluatePlan(scenarioId, chosen.slice(), stay.id, strategy);
+            const evaluation = Planner.evaluatePlan(scenarioId, chosen.slice(), stay.id, strategy, budgets);
             if (!evaluation.ok || evaluation.conflicts.length > 0) {
               continue;
             }
@@ -916,9 +950,9 @@ export class Planner {
   }
 
   /** Build a calendar (.ics) file for a plan. Times are floating local times. */
-  static buildIcs(scenarioId, transitOptionIds, stayId, strategy, reference) {
+  static buildIcs(scenarioId, transitOptionIds, stayId, strategy, reference, budgets = null) {
     const scenario = Planner.scenario(scenarioId);
-    const evaluation = Planner.evaluatePlan(scenarioId, transitOptionIds, stayId, strategy);
+    const evaluation = Planner.evaluatePlan(scenarioId, transitOptionIds, stayId, strategy, budgets);
     if (!scenario || !evaluation.ok) {
       return null;
     }
@@ -975,6 +1009,89 @@ export class Planner {
       : "Budget check: passed — every traveler is within their personal budget.");
     lines.push(`Deadline: ${evaluation.deadline.text}`);
     lines.push(SplitTripData.DATA_NOTE);
+    return lines.join("\n");
+  }
+
+  /**
+   * The one status verdict that the banner, the lock button, finalize_trip and the
+   * read-only quote bridge share. A personal-budget overage is always a blocker (hard
+   * constraint), never "Ready to lock".
+   *
+   * @param {Object} evaluation result of Planner.evaluatePlan
+   * @return {Object} {state, headline, detail, canLock}
+   */
+  static verdict(evaluation) {
+    if (!evaluation || !evaluation.ok) {
+      return {
+        state: "error",
+        headline: "No plan to check",
+        detail: evaluation && evaluation.reason ? ` · ${evaluation.reason}` : "",
+        canLock: false,
+      };
+    }
+    const deadlineText = evaluation.deadline.text;
+    const totalText = `Total ${evaluation.costs.grandTotalLabel}`;
+    const overRows = evaluation.overBudgetRows || [];
+    if (overRows.length > 0) {
+      const others = evaluation.conflicts.filter((issue) => issue.code !== "over_budget");
+      const extra = others.length ? ` · Also ${others.length} other conflict${others.length > 1 ? "s" : ""}` : "";
+      return {
+        state: "over_budget",
+        headline: overRows.map((row) => row.text).join(" · "),
+        detail: ` · Personal budget is a hard limit${extra} · ${deadlineText} · ${totalText}`,
+        canLock: false,
+      };
+    }
+    if (evaluation.conflicts.length > 0) {
+      const count = evaluation.conflicts.length;
+      return {
+        state: "conflict",
+        headline: `Not ready: ${count} conflict${count > 1 ? "s" : ""}`,
+        detail: ` · ${deadlineText} · ${totalText}`,
+        canLock: false,
+      };
+    }
+    return {
+      state: "ready",
+      headline: "Ready to lock: no conflicts",
+      detail: ` · ${deadlineText} · ${totalText}`,
+      canLock: true,
+    };
+  }
+
+  /**
+   * Short shareable result text: the selected plan, per-person shares, each traveler's
+   * budget fit and the selected plan name. Used by "Copy result" and "Share summary".
+   *
+   * @param {Object} scenario the scenario
+   * @param {Object} evaluation result of Planner.evaluatePlan
+   * @param {string|null} reference locked summary reference, if any
+   * @return {string} plain text
+   */
+  static shareText(scenario, evaluation, reference) {
+    const lines = [];
+    lines.push(`SplitTrip — ${scenario.title}${reference ? ` · Summary ${reference}` : " · Draft plan"}`);
+    lines.push(`Plan: ${evaluation.legs.map((leg) => leg.label).join(" + ")} + ${evaluation.stay.name} (${evaluation.stay.city}) · ${evaluation.splitStrategyLabel}`);
+    lines.push(`Total: ${evaluation.costs.grandTotalLabel} (transit ${evaluation.costs.transitPerPersonLabel} × ${evaluation.costs.travelParty} + stay ${evaluation.costs.stayTotalLabel})`);
+    for (const row of evaluation.split) {
+      const fit = row.overBudget ? `OVER by ${row.overByLabel}` : `within budget, ${row.remainingLabel}`;
+      lines.push(`• ${row.label}: ${row.totalLabel} — budget ${row.budgetLabel} · ${fit}`);
+    }
+    lines.push(evaluation.overBudget
+      ? `Budget check: FAILED — ${evaluation.overBudgetRows.map((row) => row.text).join(" · ")}. This plan cannot be locked.`
+      : "Budget check: PASSED — every traveler is within their personal budget.");
+    if (evaluation.overBudget) {
+      const budgets = {};
+      for (const cap of evaluation.budgetCaps || []) {
+        budgets[cap.travelerId] = cap.budgetPerPerson;
+      }
+      const alternatives = Planner.buildAlternatives(scenario.id, evaluation, budgets);
+      if (alternatives.length) {
+        lines.push(`Alternatives: ${alternatives.map((alt) => alt.label).join(" | ")}`);
+      }
+    }
+    lines.push(`Deadline: ${evaluation.deadline.text}`);
+    lines.push(SplitTripData.SAMPLE_NOTE);
     return lines.join("\n");
   }
 }

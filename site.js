@@ -175,10 +175,12 @@ export class AssistantMount {
   /**
    * Give the readable details of the irreversible action from the page's own read-only
    * check, so no rule is copied here. When the check refuses, return {refusal: reason}.
+   * The lock button's dialog passes scenarioId and expectedTotal from its snapshot; the
+   * agent tool's arguments carry expectedVersion (and optionally scenarioId).
    */
   static reviewDetails(action, args) {
     if (action === "finalize_trip") {
-      const check = App.page.checkFinalize(args.expectedVersion);
+      const check = App.page.checkFinalize(args.expectedVersion, args.scenarioId ?? null, args.expectedTotal ?? null);
       if (!check.ok) {
         return { refusal: check.reason };
       }

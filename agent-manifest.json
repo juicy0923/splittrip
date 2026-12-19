@@ -5,7 +5,7 @@
       "name": "splittrip",
       "front_man": "trip_coordinator",
       "hocon": "./splittrip.network.json",
-      "description": "Ask SplitTrip's agent network to compare routes and stays, split costs against every traveler's budget (a hard limit), explain conflicts and the two budget alternatives, and lock a session itinerary summary after you confirm.",
+      "description": "Ask SplitTrip's agent network to compare routes and stays, split costs against every traveler's budget (a hard limit, including custom budget caps typed on the page), explain conflicts and the two budget alternatives, and lock a session itinerary summary after you confirm.",
       "tags": [
         "agentified-website",
         "open-agentic-web"
@@ -72,6 +72,9 @@
     "version": 1,
     "module": "./site-actions.js",
     "bridge": "./bridge/action-bridge.html",
+    "bridgeTools": [
+      "quote_plan"
+    ],
     "agentTools": [
       "get_trip_state",
       "get_transit_options",

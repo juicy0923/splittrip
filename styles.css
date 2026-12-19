@@ -496,6 +496,63 @@ main { max-width: 1280px; margin: 0 auto; padding: 0 24px 72px; }
 .suggestion-summary { color: var(--muted) !important; }
 .suggestion .button { flex: none; }
 
+/* ---------------------------------------------------- budget customizer */
+.sample-fares { color: var(--warn); font-weight: 700; }
+.traveler-chip.is-custom { border-color: rgba(255, 255, 255, .65); }
+.budget-customizer {
+  margin-top: 20px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  background: var(--bg);
+  border: 1px solid var(--navy-line);
+}
+.budget-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.budget-head h3 { font-size: 1rem; font-weight: 700; letter-spacing: -.01em; color: var(--navy); }
+.budget-head .panel-hint { margin-top: 4px; max-width: 56ch; }
+.budget-state {
+  flex: none;
+  font-size: .75rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  color: var(--ink-soft);
+  border: 1px solid var(--line);
+}
+.budget-state.is-custom { background: var(--navy); color: #fff; border-color: var(--navy); }
+.budget-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 14px; }
+.budget-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.budget-name { font-size: .75rem; font-weight: 700; color: var(--ink-soft); }
+.budget-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  transition: border-color .15s;
+}
+.budget-input-wrap:focus-within { border-color: var(--navy); box-shadow: 0 0 0 2px var(--navy-tint-2); }
+.budget-currency { font-size: .875rem; font-weight: 700; color: var(--navy); }
+.budget-input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  padding: 9px 0;
+  font: inherit;
+  font-size: .9375rem;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.budget-input:disabled { color: var(--muted); }
+.budget-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+.budget-status { font-size: .8125rem; color: var(--ink-soft); line-height: 1.5; }
+.button-small { padding: 8px 12px; font-size: .8125rem; border-radius: 10px; }
+
 /* -------------------------------------------------------------- lock panel */
 .lock-panel {
   margin-top: 20px;
@@ -775,6 +832,8 @@ body > dialog button { margin-right: 8px; }
   .option-price { white-space: normal; }
   .option-top { gap: 4px 12px; }
   .lock-panel { padding: 16px; border-radius: 16px; }
+  .budget-customizer { padding: 16px; border-radius: 16px; }
+  .budget-inputs { grid-template-columns: 1fr; }
   #lock-button { flex: 1 1 100%; }
   .lock-actions .button-ghost { flex: 1 1 auto; }
   .assistant-review { padding: 22px; border-radius: 18px; }

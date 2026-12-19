@@ -9,7 +9,9 @@ three built-in trip scenarios, splits shared costs against every traveler's own 
 and money conflicts, suggests conflict-free alternatives, and **locks a session itinerary summary only after
 the visitor explicitly confirms**. Each traveler's personal budget is a **hard constraint**: if anyone is
 over budget, the top status banner names the overage, the lock button is disabled and
-`website_finalize_trip` refuses to lock.
+`website_finalize_trip` refuses to lock. Visitors can type their own budget cap per traveler and the
+verdict re-checks instantly, copy or share the per-person result as text or a restoring link, and another
+agent site can call the **read-only `quote_plan` bridge action** for the same numbers.
 
 What makes it *agentic*: the site publishes an agent network (`agent-manifest.json` →
 `splittrip.network.json`) and runs it entirely in the visitor's browser with the open Agentic Web
@@ -46,12 +48,23 @@ Open https://juicy0923.github.io/splittrip/ in a modern browser (or serve it loc
    traveler's new amount and change, e.g. `A pays ¥25,889 (−¥3,348) · C pays ¥33,003 (+¥3,767)`).
    Clicking either applies it and clears the conflict.
 4. **Lock itinerary for this session** — opens a confirmation dialog with the routes, stay, split,
-   per-person totals and total. Nothing locks unless you press **Lock this summary**. The page re-checks
-   the version and every budget first. A locked **session itinerary summary** cannot be changed on that
-   page and lasts only until reload. **Export .ics** downloads a calendar file; **Copy summary** copies text.
-5. **Interactive Offline Demo** (right rail) — a clearly separated, scripted walkthrough that needs **no
+   per-person totals and total. Nothing locks unless you press **Lock this summary**. The page captures
+   `scenarioId`, `expectedVersion` and the displayed total before the dialog opens; `finalize_trip`
+   re-checks all three and every budget first. If the draft, scenario or total changed while the dialog
+   was open, the lock is refused, the latest quote is re-displayed and you are asked to confirm again —
+   the amount you approved is always the amount saved. A locked **session itinerary summary** cannot be
+   changed on that page and lasts only until reload. **Export .ics** downloads a calendar file;
+   **Copy summary** copies text.
+5. **Your budget caps & sharing** — under the split table, type each traveler's personal budget cap in the
+   inline **Your budget caps** control; the banner, split table, alternatives and lock rule re-check
+   instantly (the same caps are used by `website_get_trip_state` / `website_quote_plan` and
+   `finalize_trip`). **Reset to sample budgets** puts them back. **Copy result** copies the selected
+   plan, per-person shares and budget fit as text; **Share summary** shares (or copies) that text plus a
+   link (`?scenario=…&transit=…&stay=…&split=…&budgets=…#planner`) that restores the exact plan and caps.
+   The screen always keeps **Sample fares & stay rates (illustrative only)** visible.
+6. **Interactive Offline Demo** (right rail) — a clearly separated, scripted walkthrough that needs **no
    key, no model and no network**. It uses the same page functions the assistant calls as tools.
-6. **Ask SplitTrip** (right rail) — the real agent network. Expand **⚙ AI model settings**, paste your own
+7. **Ask SplitTrip** (right rail) — the real agent network. Expand **⚙ AI model settings**, paste your own
    API key and select **Save and start**. The default is hosted Otari (`https://api.otari.ai/api/v1`,
    model `alibaba/qwen3.8-flash`); pick another provider in the panel or enter any OpenAI-compatible
    HTTPS endpoint and model. Try:
@@ -110,7 +123,30 @@ for the top status banner, the lock button and the `finalize_trip` check; `websi
   each traveler's new total and change, e.g. `A pays ¥25,889 (−¥3,348) · C pays ¥33,003 (+¥3,767)`).
 
 `website_finalize_trip` also re-checks `expectedVersion` and the budget, and refuses with the reason and the
-alternatives if the plan is stale, conflicted or over budget.
+alternatives if the plan is stale, conflicted or over budget. The page's own lock button also passes the
+captured `scenarioId` and displayed total (`expectedTotal`) from its confirmation dialog, so an approval for
+one plan can never lock another.
+
+### Custom budget caps & sharing
+
+- **Your budget caps** — `#budget-customizer` renders an inline number input per traveler (for example
+  ¥28,000 / ¥35,000 / ¥45,000 for Tokyo vs Osaka). Typing a new cap calls `App.page.applyBudgets()`,
+  bumps the page version, and instantly re-runs `Planner.evaluatePlan` / `buildAlternatives` / `verdict`
+  with the visitor's caps (`Planner.travelersWithBudgets`). The banner, split table, lock button,
+  `#lock-status`, the budget status line and the agent tools (`website_get_trip_state` reports the caps,
+  `website_quote_plan`, `select_plan` and `finalize_trip` use them) all share those caps. Caps are per
+  scenario; **Reset to sample budgets** clears them; a locked scenario keeps the caps it locked with and
+  refuses changes. Invalid values (negative, non-numeric, unknown traveler) are refused and change nothing.
+- **Copy result** (`#copy-result`) writes `Planner.shareText(...)` to the clipboard: the selected plan
+  (route + stay + split), total, each traveler's total against their budget cap with left/over, the budget
+  check result, alternatives when over budget, and `Sample fares & stay rates (illustrative only)`.
+- **Share summary** (`#share-summary`) uses `navigator.share({title, text, url})` when available and
+  otherwise copies the text plus the restoring link. The link encodes `scenario`, `transit` (option ids
+  joined with `+`), `stay`, `split` and, when custom caps are set, `budgets` (comma-separated, traveler
+  order). On load `App.page.applyUrlState()` validates every part and falls back to the clean default for
+  anything invalid.
+- **Sample note** — `Sample fares & stay rates (illustrative only)` appears in the hero chip, the
+  scenario picker, the footer and every shared result (`SplitTripData.SAMPLE_NOTE`).
 
 ### Site actions (`site-actions.js` → `js/app.js`)
 
@@ -119,20 +155,150 @@ alternatives if the plan is stale, conflicted or over budget.
 | `get_trip_state` | `read` | Fresh copy of page state: scenarios, budgets, version, active draft with compact quote, locked summaries, what the site cannot do. |
 | `get_transit_options` | `read` | Per leg: every option with times, fare per person, notes and departure-window / deadline flags. |
 | `get_stay_options` | `read` | Every stay with nights, rooms needed, total, per-person cost, check-in hours, self check-in, distance and perks. |
-| `quote_plan` | `read` | Full plan evaluation: connections, deadline, stay city/check-in fit, cost split vs. budgets, conflicts (an over-budget traveler is a conflict), `overBudget`, `canLock`, the two concrete budget alternatives (`switch_stay`, `change_split`), up to 3 other conflict-free suggestions, page version. |
+| `quote_plan` | `read` | Full plan evaluation: connections, deadline, stay city/check-in fit, cost split vs. budgets (using the visitor's custom caps when set), conflicts (an over-budget traveler is a conflict), `overBudget`, `canLock`, the two concrete budget alternatives (`switch_stay`, `change_split`), up to 3 other conflict-free suggestions, page version. |
 | `select_plan` | `write` | Applies a plan to the page draft (same as clicking the radios), increments the version, returns the new quote with `overBudget`, `canLock` and `alternatives`. Undoable on the page; refuses a locked scenario. |
-| `finalize_trip` | `irreversible` | Locks the active scenario's session itinerary summary with a reference (`ST-XXXXXX`). Requires `expectedVersion` to match the page version and a conflict-free plan with every traveler within budget; it re-checks both before locking. The browser shows a confirmation dialog first; declining changes nothing. |
+| `finalize_trip` | `irreversible` | Locks the active scenario's session itinerary summary with a reference (`ST-XXXXXX`). Requires `expectedVersion` to match the page version and a conflict-free plan with every traveler within budget (optionally `scenarioId` must match too); it re-checks all of them before locking. The browser shows a confirmation dialog first; declining changes nothing. |
 
 The rules live in one place — `js/planner.js` — and both the page's own controls and the
 `website_*` tools call the same `App.page` methods.
+
+### Read-only cross-site quote bridge (`quote_plan`)
+
+SplitTrip's action bridge shares **one read-only action with other agent sites**: `quote_plan`.
+Nothing else is exposed — `select_plan`, `finalize_trip`, `get_trip_state`, the current tab's draft,
+its locks and any payment are **never** reachable through the bridge.
+
+**Files**
+
+- `bridge/action-bridge.html` — the frame another agent site loads (served by `runtime/action-bridge.js`).
+- `bridge/agent-manifest.json` — names the `splittrip` network and loads `./bridge-actions.js`.
+- `bridge/bridge-actions.js` — registers exactly one `quote_plan` definition (`effect: "read"`,
+  `availability: "bridge"`, `callerOrigins`). It imports only the pure `js/planner.js` and
+  `js/splittrip-data.js` — never `js/app.js`, `site-actions.js` or `site.js`. The bridge frame therefore
+  loads none of the page code (verified: 0 page requests during a bridge session).
+- `agent-manifest.json` → `actions.bridge: "./bridge/action-bridge.html"`,
+  `actions.bridgeTools: ["quote_plan"]`; `actions.agentTools` stays the six page tools.
+
+**Caller origins (`callerOrigins`)**
+
+```js
+static CALLER_ORIGINS = [
+  "https://juicy0923.github.io",   // live SplitTrip origin (and any same-account GitHub Pages site shares this origin)
+  "http://127.0.0.1:8089",         // local cross-origin test caller
+  "http://127.0.0.1:8088",         // local SplitTrip server
+];
+```
+
+Exact origins only — no `"*"`. A site on a **separate HTTPS origin** (a genuinely cross-site partner)
+must have its origin added to `CALLER_ORIGINS` in `bridge/bridge-actions.js` and the site re-deployed.
+Note that the live demo and any other GitHub Pages site under the same `juicy0923` account share the
+origin `https://juicy0923.github.io` (same-origin, not cross-origin); a separate HTTPS host is required
+for a truly cross-origin partner. An origin that is not listed receives an empty catalog and every
+execute call is refused with `Action is not exposed to this caller.`
+
+**Input (strictly 4 fields, `additionalProperties: false`, all required)**
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `scenarioId` | string enum | `gangneung_weekend`, `tokyo_osaka_split`, `gwangju_wonju_commute` |
+| `transitId` | string (1–200) | One transit option id for the scenario's leg (e.g. `nozomi_205`). For the two-leg commute, join one option id per leg in leg order with `+` (e.g. `ktx_501+ktx_709`). |
+| `stayId` | string enum | A stay id from the dataset (e.g. `namba_river_hotel`) |
+| `splitMode` | string enum | `equal` or `budget_weighted` |
+
+Input example:
+
+```json
+{
+  "scenarioId": "tokyo_osaka_split",
+  "transitId": "nozomi_205",
+  "stayId": "namba_river_hotel",
+  "splitMode": "equal"
+}
+```
+
+**Response JSON**
+
+```json
+{
+  "ok": true,
+  "scenarioId": "tokyo_osaka_split",
+  "transitId": "nozomi_205",
+  "stayId": "namba_river_hotel",
+  "splitMode": "equal",
+  "overBudget": true,
+  "canLock": false,
+  "verdict": {
+    "state": "over_budget",
+    "headline": "A is ¥1,237 over budget",
+    "detail": " · Personal budget is a hard limit · Arrives 13 h 21 min before the deadline · Total ¥87,710",
+    "canLock": false
+  },
+  "grandTotal": 87710,
+  "grandTotalLabel": "¥87,710",
+  "overBudgetTravelers": [
+    { "travelerId": "t1", "label": "Traveler A", "name": "A", "budgetLabel": "¥28,000", "totalLabel": "¥29,237", "overBy": 1237, "overByLabel": "¥1,237", "text": "A is ¥1,237 over budget" }
+  ],
+  "perPerson": [
+    { "travelerId": "t1", "label": "Traveler A", "name": "A", "budget": 28000, "budgetLabel": "¥28,000", "transit": 14170, "transitLabel": "¥14,170", "stayShare": 15067, "stayShareLabel": "¥15,067", "total": 29237, "totalLabel": "¥29,237", "remaining": -1237, "remainingLabel": "¥1,237 over budget", "overBudget": true, "overBy": 1237, "overByLabel": "¥1,237" }
+  ],
+  "alternatives": [
+    { "id": "switch_stay", "label": "Switch stays · Save ¥14,400", "stayId": "shinsekai_guesthouse", "save": 14400, "grandTotalLabel": "¥73,310", "args": { "transitOptionIds": ["nozomi_205"], "stayId": "shinsekai_guesthouse", "splitStrategy": "equal" }, "perPerson": [/* … */], "detail": "…" },
+    { "id": "change_split", "label": "Keep the hotel · Change the split", "stayId": "namba_river_hotel", "save": 0, "grandTotalLabel": "¥87,710", "args": { "transitOptionIds": ["nozomi_205"], "stayId": "namba_river_hotel", "splitStrategy": "budget_weighted" }, "perPerson": [/* … */], "detail": "…" }
+  ]
+}
+```
+
+(`perPerson` above is abbreviated for space; the real response contains one full row per traveler. On
+invalid input the same keys are returned with `ok: false`, `canLock: false`, empty arrays and a `reason`
+string. The bridge uses the dataset's sample budgets — the visitor's page-only custom caps are not part of
+the bridge input.)
+
+**How a caller uses it (protocol `nsdeploy-actions-v1`)**
+
+1. The caller page creates a hidden iframe (`sandbox="allow-scripts allow-same-origin"`) pointing at
+   `<site>/bridge/action-bridge.html`.
+2. The bridge posts `{ protocol: "nsdeploy-actions-v1", type: "ready" }` to its parent every 250 ms.
+3. The caller answers with `{ protocol, type: "connect" }` and a `MessageChannel` port. The bridge checks
+   `event.origin` against each action's `callerOrigins` and keeps only what that exact origin may call.
+4. Over the port the caller sends `{ id, type: "catalog" }` → `[{ name: "quote_plan", effect: "read", inputSchema, … }]`,
+   then `{ id, type: "execute", name: "quote_plan", args: { …4 fields… }, requestId: "<unique>" }` → the
+   response JSON above. Extra fields are rejected by the runtime's schema validation (`Unexpected arguments.lock.`).
+
+**Reproduce locally**
+
+```shell
+# 1) SplitTrip on 127.0.0.1:8088 (one of the listed caller origins too)
+node /path/to/agentic-web/skills/agentify-website/scripts/serve_site.mjs /path/to/splittrip --host 127.0.0.1 --port 8088
+# 2) Any test page on 127.0.0.1:8089 (allowed) or 127.0.0.1:8090 (not allowed), e.g. scratch_splittrip/bridge_test/caller_server.mjs
+node /path/to/caller_server.mjs 8089
+# open http://127.0.0.1:8089/caller.html?bridge=http://127.0.0.1:8088/bridge/action-bridge.html
+```
+
+The automated check (`scratch_splittrip/verify_v3_ui.mjs`) does the same in headless Chrome: the 8089
+caller gets the 1-action catalog, the over-budget quote (¥87,710, `A is ¥1,237 over budget`), Switch stays
+(¥73,310, `canLock: true`), the weighted split (A ¥25,889 / C ¥33,003), the two-leg commute (₩115,700),
+rejects an extra `lock` field, and is refused for `select_plan` / `finalize_trip` / the read tools; the 8090
+caller gets an empty catalog and `Action is not exposed to this caller.`
+
+**Reproduce live (GitHub Pages)**
+
+1. After pushing, the bridge is at `https://juicy0923.github.io/splittrip/bridge/action-bridge.html`.
+2. A caller page served from one of the listed origins — for example the same local test caller at
+   `http://127.0.0.1:8089/caller.html?bridge=https://juicy0923.github.io/splittrip/bridge/action-bridge.html`
+   — can frame the live bridge (an http page may embed an https frame) and run catalog + `quote_plan`.
+3. A companion site on another HTTPS origin is not live yet: add its origin to `CALLER_ORIGINS`, commit
+   and push. Until then, only the listed origins can call it.
 
 ### Human-in-the-loop
 
 `website_finalize_trip` is declared `effect: "irreversible"`. The runtime opens an action-confirm callback;
 `site.js` replaces it with SplitTrip's own dialog (title, plain sentence, readable details, exact call under
 *Technical details*, **Lock this summary** / **Don't lock it**). Escape or the decline button resolves to
-"no" and nothing is locked. The page's own lock button opens the same dialog. Locking is irreversible on
-the page: a locked scenario freezes its radios and refuses further `select_plan` / `finalize_trip` calls.
+"no" and nothing is locked. The page's own lock button opens the same dialog and snapshots `scenarioId`,
+`expectedVersion` and the displayed total before it opens; approving after the scenario, draft or total
+changed is refused, the latest quote is re-displayed and the visitor must confirm again. Locking is
+irreversible on the page: a locked scenario freezes its radios and budget caps and refuses further
+`select_plan` / `finalize_trip` calls.
 
 ### Security, privacy and model policy
 
@@ -143,7 +309,28 @@ the page: a locked scenario freezes its radios and refuses further `select_plan`
   `connect-src 'self' https:` so the visitor's own HTTPS model endpoint works. No third-party scripts,
   fonts, images or analytics are loaded.
 - **No personal data.** The sample dataset holds none; traveler labels are “Traveler A/B/C”.
+- **Read-only bridge boundary.** Only `quote_plan` is registered in `bridge/bridge-actions.js`; it is
+  `effect: "read"`, `availability: "bridge"`, limited to the four input fields and the exact
+  `callerOrigins`. It imports only the pure planner and dataset. Write, lock and page-state actions are
+  never exposed to another origin, and a non-listed origin gets an empty catalog.
 - **No server.** Everything is static; there is no backend, database or account.
+
+## Verification (v3)
+
+- **Node regression tests** (`scratch_splittrip/smoke/`): `test_v3_final.mjs` **ALL PASS (186 checks)** —
+  manual-lock `scenarioId` + `expectedVersion` + total snapshot and the ¥73,310 → ¥87,710 refusal, the three
+  validated planner cases, custom budget cap recalculation, Copy result / Share summary / URL restore, and
+  the read-only `quote_plan` bridge (single action, four-field schema, response shape, write lock-out,
+  manifests, static wording). `test_v2_hard_budget.mjs` **ALL PASS** and `test_ops.mjs` 19/19.
+- **Headless Chrome UI + bridge test** (`scratch_splittrip/verify_v3_ui.mjs`): **ALL PASS (67 checks)** —
+  budget inputs type-and-recalculate with focus kept, reset, Copy result / Share summary, shared URL restore,
+  the real dialog stale-approval refusal (toast names ¥87,710 and the overage), the 8089 allowed-origin
+  bridge catalog/quote/refusals with zero page-code requests, the 8090 non-listed origin refused, and a
+  390×844 mobile pass with no horizontal overflow. Screenshots `v3-01` … `v3-03`.
+- **`build_network.mjs --check`**: OK, all generated files up to date (bridge manifest loads
+  `bridge-actions.js`; 0 warnings/errors).
+- **Official conformance**: local full check `Result: PASS`; live `--files-only` `PASS 22 / WARN 0 / FAIL 0`
+  (see the challenge submission package).
 
 ## Conformance (official checker)
 
@@ -165,30 +352,26 @@ node conformance/check_site.mjs https://juicy0923.github.io/splittrip/
 
 ## Files
 
-- `index.html` — hero, scenario picker, planner panels, assistant mount, offline demo, how-it-works.
-- `styles.css` — responsive layout, palette and the runtime's `--ns-*` theming.
-- `js/splittrip-data.js` — the sample dataset (3 scenarios, routes, stays, budgets).
-- `js/planner.js` — pure planning engine: time/deadline checks, stay fit, split math, suggestions, .ics.
-- `js/app.js` — page controller (`App.page`): rendering, operations, guided offline demo.
-- `site.js` — boots the browser runtime and supplies the confirmation dialog.
+- `index.html` — hero, scenario picker, planner panels, inline budget caps, share/copy controls, assistant mount, offline demo, how-it-works.
+- `styles.css` — responsive layout, navy palette, budget customizer and share controls, the runtime's `--ns-*` theming.
+- `js/splittrip-data.js` — the sample dataset (3 scenarios, routes, stays, budgets) and `SAMPLE_NOTE`.
+- `js/planner.js` — pure planning engine: time/deadline checks, stay fit, split math with optional custom budget caps (`travelersWithBudgets`), hard personal-budget conflicts, two budget alternatives (`buildAlternatives`), suggestions, `verdict`, `shareText`, .ics.
+- `js/app.js` — page controller (`App.page`): rendering, operations, custom budget caps (`applyBudgets`, `resetBudgets`), sharing (`resultText`, `shareUrl`, `copyResult`, `shareSummary`, `applyUrlState`), manual lock snapshot, guided offline demo.
+- `site.js` — boots the browser runtime and supplies the confirmation dialog (passes `scenarioId` / `expectedTotal` to the page's lock check).
 - `site-actions.js` — registers the six `website_*` actions.
 - `splittrip.hocon` — source of truth for the agent network (built to `splittrip.network.json`).
-- `splittrip.network.json`, `agent-mcp.json`, `.well-known/nsdeploy*.json`, `bridge/*` — generated by
-  `build_network.mjs`; do not edit by hand.
+- `splittrip.network.json`, `agent-mcp.json`, `.well-known/nsdeploy*.json`, `bridge/action-bridge.html`, `bridge/agent-manifest.json` — generated by `build_network.mjs`; do not edit by hand.
+- `bridge/bridge-actions.js` — hand-written: the one read-only `quote_plan` action shared through the bridge, its 4-field schema and `callerOrigins`.
 - `agent-manifest.json`, `links.json` — public agent files.
-- `runtime/` — the browser runtime copied unchanged from the `agentify-website` skill (Apache-2.0, see
-  `runtime/LICENSE.txt`).
+- `runtime/` — the browser runtime copied unchanged from the `agentify-website` skill (Apache-2.0, see `runtime/LICENSE.txt`).
 - `_headers`, `.nojekyll` — static hosting helpers.
 - `README.md`, `LICENSE` (MIT).
 
 ## Limits
 
 - Static sample demo: no real booking, payment, cancellation, inventory or messaging.
-- State is per page load; reloading clears locks and drafts.
-- The browser calls the LLM provider directly, so the provider must allow CORS (Otari, OpenAI,
-  OpenRouter, Anthropic, Gemini and others do; see the agentify-website provider notes).
-- Only actions marked `irreversible` ask first. `select_plan` is a reversible page write that runs
-  without a dialog, by design; the spec asks the runtime to show writes too, and the confirmation gap is
-  covered here because the plan lock is irreversible and asks.
+- State is per page load; reloading clears locks and drafts (a shared URL restores the plan and custom budget caps, not a lock).
+- The browser calls the LLM provider directly, so the provider must allow CORS (Otari, OpenAI, OpenRouter, Anthropic, Gemini and others do; see the agentify-website provider notes).
+- Only actions marked `irreversible` ask first. `select_plan` is a reversible page write that runs without a dialog, by design; the spec asks the runtime to show writes too, and the confirmation gap is covered here because the plan lock is irreversible and asks.
 - A visitor-chosen custom model endpoint must be HTTPS (the page's CSP limits network calls to HTTPS).
-- `manifest.peer_policy` denies partner sites and MCP servers; SplitTrip calls no other site.
+- `manifest.peer_policy` denies partner sites and MCP servers; SplitTrip's page agent calls no other site. The separate read-only action bridge is opt-in by exact `callerOrigins` and shares only `quote_plan`; a companion site on its own HTTPS origin is not deployed yet — the live demo and any same-account GitHub Pages site share `https://juicy0923.github.io`, so a genuinely cross-origin partner needs its own HTTPS origin added to `CALLER_ORIGINS` in `bridge/bridge-actions.js`.
