@@ -199,7 +199,7 @@ Exact origins only — no `"*"`. A site on a **separate HTTPS origin** (a genuin
 must have its origin added to `CALLER_ORIGINS` in `bridge/bridge-actions.js` and the site re-deployed.
 Note that the live demo and any other GitHub Pages site under the same `juicy0923` account share the
 origin `https://juicy0923.github.io` (same-origin, not cross-origin); a separate HTTPS host is required
-for a truly cross-origin partner. An origin that is not listed receives an empty catalog and every
+for a truly cross-origin partner — one is now live as the Cloudflare Pages deployment below. An origin that is not listed receives an empty catalog and every
 execute call is refused with `Action is not exposed to this caller.`
 
 #### Live cross-origin caller (verified 2026-12-19)
